@@ -29,6 +29,7 @@ class _AccountStatementScreenState extends State<AccountStatementScreen> {
     text: DateFormat('yyyy-MM-dd').format(DateTime.now()),
   );
   int? _selectedAccountId;
+  bool _liquidityOnly = false;
 
   @override
   void initState() {
@@ -147,7 +148,9 @@ class _AccountStatementScreenState extends State<AccountStatementScreen> {
             child: Text('لا تملك صلاحية عرض التقارير والاستعلامات.'),
           );
         }
-        final detailAccounts = accProv.detailAccounts;
+        final detailAccounts = accProv.detailAccounts.where((account) =>
+          !_liquidityOnly || (account['account_type'] == 'Asset' &&
+          (account['code']?.toString() ?? '').startsWith('11'))).toList();
         final selectedAccountExists = detailAccounts.any(
           (account) => (account['id'] as num?)?.toInt() == _selectedAccountId,
         );
@@ -177,6 +180,15 @@ class _AccountStatementScreenState extends State<AccountStatementScreen> {
               const Text(
                 'يعرض هذا الكشف القيود المرحلة للحساب التفصيلي فقط؛ ولا يمثل كشف تحصيل أو رصيد فاتورة/قسط.',
               ),
+              SwitchListTile(
+                title: const Text('كشف الصناديق والبنوك فقط'),
+                subtitle: const Text('اختر حساب النقدية أو البنك لعرض المقبوضات والمصروفات والرصيد الفعلي من الأستاذ'),
+                value: _liquidityOnly,
+                onChanged: (value) {
+                  reportsProv.clearAccountStatement();
+                  setState(() { _liquidityOnly = value; _selectedAccountId = null; });
+                },
+              ),
               const SizedBox(height: 20),
               Wrap(
                 spacing: 12,
@@ -186,6 +198,7 @@ class _AccountStatementScreenState extends State<AccountStatementScreen> {
                   SizedBox(
                     width: 390,
                     child: DropdownButtonFormField<int>(
+                      key: ValueKey('account_$_liquidityOnly'),
                       initialValue: selectedAccountExists
                           ? _selectedAccountId
                           : null,
@@ -312,8 +325,8 @@ class _AccountStatementScreenState extends State<AccountStatementScreen> {
   Widget _buildReportTable(AccountStatementReport report) {
     final summaries = [
       ('الرصيد الافتتاحي', report.openingBalance),
-      ('إجمالي المدين', report.totalDebit),
-      ('إجمالي الدائن', report.totalCredit),
+      (_liquidityOnly ? 'إجمالي الوارد' : 'إجمالي المدين', report.totalDebit),
+      (_liquidityOnly ? 'إجمالي الصادر' : 'إجمالي الدائن', report.totalCredit),
       ('الرصيد الختامي', report.closingBalance),
     ];
     return Column(
