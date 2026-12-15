@@ -326,6 +326,7 @@ class DatabaseHelper {
           }
         }
         await _validateOpenDatabase(candidate, requireCurrentSchema: true);
+        await _verifyDocumentDigests(candidate);
       } finally {
         await candidate.close();
       }
@@ -446,6 +447,7 @@ class DatabaseHelper {
         await _validateOpenDatabase(candidate, requireCurrentSchema: true);
       }
       if (requireSmsSecretsRemoved) {
+        if(version>=39) await _verifyDocumentDigests(candidate);
         final smsRows = await candidate.query(
           'sms_settings',
           columns: ['api_key', 'api_key_secret_id'],
@@ -487,10 +489,10 @@ class DatabaseHelper {
     if (version != _schemaVersion) {
       throw StateError('إصدار مخطط قاعدة البيانات غير متوقع: $version');
     }
-    const requiredColumns = <String, List<String>>{
+    final requiredColumns = <String, List<String>>{
       'general_corrections':['source','reversal','replacement','actor','reason','created_at'],
-      'archived_documents':['id','content','digest','title','format','category','created_by','created_at'],
-      'maintenance_jobs':['id','property_id','unit_id','tenant_id','status','estimated_minor','actual_minor','expense_voucher_id','created_by','approved_by','closed_by'],
+      'archived_documents':[for(final target in DocumentTarget.values)target.column,'id','content','digest','title','format','category','created_by','created_at'],
+      'maintenance_jobs':['problem','priority','contractor','responsible','parts','created_at','closed_at','id','property_id','unit_id','tenant_id','status','estimated_minor','actual_minor','expense_voucher_id','created_by','approved_by','closed_by'],
       'treasury_events':['id','kind','account_id','reference','event_date','amount_minor','book_minor','journal_id','matched_line_id','created_by','approved_by'],
       'company_info': [
         'id',
@@ -914,6 +916,8 @@ class DatabaseHelper {
       "SELECT name FROM sqlite_master WHERE type = 'trigger'",
     )).map((row) => row['name']?.toString()).toSet();
     const requiredTriggers = [
+      'document_no_UPDATE','document_no_DELETE',
+      'general_correction_no_UPDATE','general_correction_no_DELETE',
       'units_unique_number_insert',
       'units_unique_number_update',
       'collection_allocations_voucher_valid',

@@ -311,3 +311,26 @@ extension PropertyOperations on DatabaseHelper {
     return bytes;
   });
 }
+
+Future<void> _verifyDocumentDigests(DatabaseExecutor db) async {
+  // Read one payload at a time so a large archive need not fit into memory.
+  final entries = await db.rawQuery(
+    'SELECT id,digest,length(content) size FROM archived_documents',
+  );
+  for (final entry in entries) {
+    final size = entry['size'] as int;
+    if (size < 1 || size > 8388608) {
+      throw StateError('حجم مرفق غير صالح في النسخة');
+    }
+    final row = (await db.query(
+      'archived_documents',
+      columns: ['content'],
+      where: 'id=?',
+      whereArgs: [entry['id']],
+    )).single;
+    if (sha256.convert(row['content'] as Uint8List).toString() !=
+        entry['digest']) {
+      throw StateError("محتوى المرفق ${entry['id']} لا يطابق بصمته");
+    }
+  }
+}

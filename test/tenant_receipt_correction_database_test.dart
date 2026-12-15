@@ -396,6 +396,20 @@ void main() {
         fromDate: '2026-05-01',
         throughDate: '2026-05-31',
       )).single;
+      final history = await helper.unitInstallmentHistory(
+        propertyId: property,
+        contractId: fixture['contract_id'] as int,
+        throughDate: '2026-05-01',
+      );
+      expect(history.map((row) => row['amount_minor']), [10000, -10000, 7500]);
+      expect(
+        await helper.unitInstallmentHistory(
+          propertyId: property + 1,
+          contractId: fixture['contract_id'] as int,
+          throughDate: '2026-05-01',
+        ),
+        isEmpty,
+      );
       expect(period['opening_minor'], 10000);
       expect(period['period_due_minor'], 0);
       expect(period['period_paid_minor'], -2500);

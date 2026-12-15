@@ -38,6 +38,8 @@ build_script:
   - if not exist build\windows\installer mkdir build\windows\installer
   - '"C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer\aqari_setup.iss'
 
+  - ps: .\tools\windows_installer_smoke.ps1
+
 artifacts:
   - path: build\windows\installer\Aqari-ERP-Setup.exe
     name: AqariERPInstaller

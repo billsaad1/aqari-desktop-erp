@@ -1,3 +1,4 @@
+import '../tenant_financial/voucher_history_screen.dart';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
@@ -311,6 +312,101 @@ class _PropertyUnitFinancialScreenState
     }
   }
 
+  Future<void> _details(Map<String, dynamic> row) async {
+    final token = _generation;
+    final cutoff = _cutoff;
+    try {
+      final records = await DatabaseHelper.instance.unitInstallmentHistory(
+        propertyId: _propertyId!,
+        contractId: row['contract_id'] as int,
+        throughDate: cutoff,
+      );
+      if (!mounted || token != _generation) return;
+      final revision = PermissionRuntime.authorizationRevision.value;
+      final grouped = <int, List<Map<String, Object?>>>{};
+      for (final r in records) {
+        grouped.putIfAbsent(r['installment_id'] as int, () => []).add(r);
+      }
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => ValueListenableBuilder<int>(
+          valueListenable: PermissionRuntime.authorizationRevision,
+          builder: (_, value, child) => value != revision
+              ? const AlertDialog(content: Text('تغيرت الجلسة'))
+              : AlertDialog(
+                  title: Text(
+                    "وحدة ${row['unit_number']} • عقد ${row['contract_id']} • ${row['tenant_name']}",
+                  ),
+                  content: SizedBox(
+                    width: 720,
+                    height: 440,
+                    child: ListView(
+                      children: [
+                        Text('الأقساط الحالية وحركاتها المرحلة حتى $cutoff'),
+                        if (grouped.isEmpty)
+                          const Text('لا توجد أقساط لهذا العقد'),
+                        for (final group in grouped.values)
+                          ExpansionTile(
+                            title: Text(
+                              "قسط ${group.first['installment_id']} • ${group.first['due_date']} • ${_format.format(group.first['amount'])}",
+                            ),
+                            subtitle: Text(
+                              group.first['invoice_id'] == null
+                                  ? 'لا توجد فاتورة مرحلة'
+                                  : "فاتورة ${group.first['invoice_id']} • ${_format.format(group.first['invoice_total'])} • قيد ${group.first['invoice_journal']}",
+                            ),
+                            children: [
+                              if (group.first['voucher_id'] == null)
+                                const ListTile(
+                                  title: Text('لا توجد تخصيصات مرحلة'),
+                                ),
+                              for (final m in group)
+                                if (m['voucher_id'] != null)
+                                  ListTile(
+                                    title: Text(
+                                      "${m['voucher_type']} رقم ${m['voucher_id']} • قيد ${m['journal_id']}",
+                                    ),
+                                    subtitle: Text(
+                                      "${m['entry_date']} • المخصص ${_money(m['amount_minor'] as int)}",
+                                    ),
+                                    onTap:
+                                        PermissionRuntime.allows(
+                                          'voucher_history',
+                                          AppPermissionAction.view,
+                                        )
+                                        ? () async {
+                                            await VoucherHistoryScreen.showDetails(
+                                              ctx,
+                                              m['voucher_id'] as int,
+                                            );
+                                            if (ctx.mounted) Navigator.pop(ctx);
+                                          }
+                                        : null,
+                                  ),
+                            ],
+                          ),
+                      ],
+                    ),
+                  ),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(ctx),
+                      child: const Text('إغلاق'),
+                    ),
+                  ],
+                ),
+        ),
+      );
+      if (mounted && token == _generation) await _load(_propertyId!);
+    } catch (e) {
+      if (mounted && token == _generation) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('تعذر تحميل التفاصيل: $e')));
+      }
+    }
+  }
+
   Future<void> _preview() async {
     final generation = _generation;
     try {
@@ -492,7 +588,7 @@ class _PropertyUnitFinancialScreenState
             ],
           ),
           const Text(
-            'التاريخ يحدد القيود المرحلة حسب جدول الأقساط الحالي. الرصيد السابق يساوي الاستحقاقات السابقة ناقص التحصيل المخصص بما فيه الدفعات المقدمة. طرق الدفع تخص الفترة المختارة. التحصيل حسب التخصيص الموثق وطريقة القبض الأصلية بعد الرد والعكس، وليس كشف حركة الصندوق الفعلية. المدفوعات القديمة غير المخصصة تحتاج مطابقة مستقلة.',
+            'اضغط رقم العقد لعرض الأقساط والسندات. التاريخ يحدد القيود المرحلة حسب جدول الأقساط الحالي. الرصيد السابق يساوي الاستحقاقات السابقة ناقص التحصيل المخصص بما فيه الدفعات المقدمة. طرق الدفع تخص الفترة المختارة. التحصيل حسب التخصيص الموثق وطريقة القبض الأصلية بعد الرد والعكس، وليس كشف حركة الصندوق الفعلية. المدفوعات القديمة غير المخصصة تحتاج مطابقة مستقلة.',
           ),
           if (_loading) const LinearProgressIndicator(),
           if (_error != null)
@@ -537,7 +633,13 @@ class _PropertyUnitFinancialScreenState
                           (r) => DataRow(
                             cells: [
                               for (final key in _labels.keys)
-                                DataCell(Text(r[key]?.toString() ?? '—')),
+                                DataCell(
+                                  Text(r[key]?.toString() ?? '—'),
+                                  showEditIcon: false,
+                                  onTap: key == 'contract_id' && r[key] != null
+                                      ? () => _details(r)
+                                      : null,
+                                ),
                               for (final key in _fields.keys)
                                 DataCell(
                                   Text(

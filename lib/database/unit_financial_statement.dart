@@ -1,6 +1,56 @@
 part of 'database_helper.dart';
 
 extension UnitFinancialStatement on DatabaseHelper {
+  Future<List<Map<String, Object?>>> unitInstallmentHistory({
+    required int propertyId,
+    required int contractId,
+    required String throughDate,
+  }) async {
+    PermissionRuntime.require('reports', AppPermissionAction.view);
+    if (!_isIsoCalendarDate(throughDate)) throw ArgumentError('تاريخ غير صالح');
+    final revision = PermissionRuntime.authorizationRevision.value;
+    final db = await database;
+    final rows = await db.rawQuery(
+      '''
+      WITH selected AS (
+        SELECT i.id,i.due_date,i.amount,i.status,c.tenant_id,c.id contract_id
+        FROM contract_installments i JOIN contracts c ON c.id=i.contract_id
+        JOIN units u ON u.id=c.unit_id WHERE u.property_id=? AND c.id=?
+      ), allocations AS (
+        SELECT a.id,a.installment_id,a.voucher_id,a.amount_minor
+        FROM collection_allocations a JOIN selected s ON s.id=a.installment_id
+        JOIN vouchers v ON v.id=a.voucher_id AND v.tenant_id=s.tenant_id
+        WHERE v.voucher_type='قبض مستأجر'
+      ), movements AS (
+        SELECT installment_id,voucher_id,amount_minor FROM allocations
+        UNION ALL
+        SELECT a.installment_id,r.refund_voucher_id,-r.amount_minor
+        FROM allocations a JOIN refund_allocations r ON r.collection_allocation_id=a.id
+        UNION ALL
+        SELECT a.installment_id,c.reversal_voucher_id,-x.amount_minor
+        FROM allocations a JOIN tenant_receipt_correction_allocations x ON x.collection_allocation_id=a.id
+        JOIN tenant_receipt_corrections c ON c.id=x.correction_id AND c.source_receipt_voucher_id=a.voucher_id
+      ), posted AS (
+        SELECT m.*,v.voucher_type,j.id journal_id,j.entry_date FROM movements m
+        JOIN vouchers v ON v.id=m.voucher_id JOIN journal_entries j ON j.id=v.journal_entry_id
+        WHERE j.is_posted=1 AND substr(j.entry_date,1,10)<=?
+      )
+      SELECT s.id installment_id,s.amount,s.due_date,s.status,ti.id invoice_id,
+        ti.total_amount invoice_total,ti.journal_entry_id invoice_journal,
+        p.voucher_id,p.voucher_type,p.journal_id,p.amount_minor,p.entry_date
+      FROM selected s LEFT JOIN posted p ON p.installment_id=s.id
+      LEFT JOIN tax_invoices ti ON ti.installment_id=s.id AND ti.contract_id=s.contract_id
+        AND EXISTS(SELECT 1 FROM journal_entries j WHERE j.id=ti.journal_entry_id AND j.is_posted=1 AND substr(j.entry_date,1,10)<=?)
+      ORDER BY s.due_date,s.id,p.entry_date,p.voucher_id
+    ''',
+      [propertyId, contractId, throughDate, throughDate],
+    );
+    if (revision != PermissionRuntime.authorizationRevision.value) {
+      throw StateError('تغيرت الصلاحيات');
+    }
+    return rows;
+  }
+
   /// Current contract-level scheduled obligations and documented allocations.
   /// Historical contracts remain separate; unidentified legacy payments are
   /// not assigned to a payment channel.

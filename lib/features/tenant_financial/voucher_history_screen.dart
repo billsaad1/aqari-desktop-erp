@@ -12,6 +12,14 @@ import '../../models/tenant_receipt_payment_method.dart';
 class VoucherHistoryScreen extends StatefulWidget {
   const VoucherHistoryScreen({super.key});
 
+  static Future<void> showDetails(BuildContext context, int id) {
+    PermissionRuntime.require('voucher_history', AppPermissionAction.view);
+    return showDialog<void>(
+      context: context,
+      builder: (_) => _VoucherDetailsDialog(voucherId: id),
+    );
+  }
+
   @override
   State<VoucherHistoryScreen> createState() => _VoucherHistoryScreenState();
 }
