@@ -12639,9 +12639,11 @@ class DatabaseHelper {
             audit.is_verified_correction_reversal
           FROM correction_reversal_audit audit
         )
-        SELECT * FROM report_rows
-        WHERE (? IS NULL OR tenant_id = ?)
-        ORDER BY voucher_date, voucher_id, is_refund
+        SELECT report_rows.*, method_source.payment_method, method_source.payment_bank_name
+        FROM report_rows
+        JOIN vouchers method_source ON method_source.id = report_rows.voucher_id
+        WHERE (? IS NULL OR report_rows.tenant_id = ?)
+        ORDER BY report_rows.voucher_date, report_rows.voucher_id, report_rows.is_refund
         ''',
         [
           startDate,
@@ -12702,6 +12704,8 @@ class DatabaseHelper {
                 replacementReceiptVoucherId:
                     (row['replacement_receipt_voucher_id'] as num?)?.toInt(),
                 correctionReason: row['correction_reason']?.toString(),
+                paymentMethod: row['payment_method']?.toString(),
+                paymentBankName: row['payment_bank_name']?.toString(),
                 amountMinor: (row['amount_minor'] as num).toInt(),
                 allocationStatus:
                     row['allocation_status']?.toString() ?? 'غير محدد',
