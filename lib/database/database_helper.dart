@@ -9291,7 +9291,8 @@ class DatabaseHelper {
 
   Future<int> correctTenantReceiptVoucher({
     required int sourceVoucherId,
-    required int replacementInstallmentId,
+    int? replacementInstallmentId,
+    Map<int, int>? replacementAllocationsMinor,
     required double correctedAmount,
     required String correctionDate,
     required String description,
@@ -9300,7 +9301,8 @@ class DatabaseHelper {
     PermissionRuntime.require('tenant_financial', AppPermissionAction.post);
     final normalizedDescription = description.trim();
     final normalizedReason = reason.trim();
-    if (replacementInstallmentId <= 0 ||
+    if ((replacementInstallmentId == null) == (replacementAllocationsMinor == null) ||
+        !correctedAmount.isFinite ||
         correctedAmount <= 0 ||
         !_hasCentPrecision(correctedAmount) ||
         !_isIsoCalendarDate(correctionDate) ||
@@ -9311,6 +9313,18 @@ class DatabaseHelper {
       throw ArgumentError('بيانات تصحيح سند القبض غير مكتملة أو غير صحيحة');
     }
     final correctedMinor = InternalTax.toMinorUnits(correctedAmount);
+    final targets = Map<int, int>.unmodifiable(replacementAllocationsMinor ??
+        {replacementInstallmentId!: correctedMinor});
+    var remaining = correctedMinor;
+    for (final entry in targets.entries) {
+      if (entry.key <= 0 || entry.value <= 0 || entry.value > remaining) {
+        throw ArgumentError('تخصيص غير صالح أو يتجاوز مبلغ السند');
+      }
+      remaining -= entry.value;
+    }
+    if (targets.isEmpty || remaining != 0) {
+      throw ArgumentError('مجموع التخصيصات لا يطابق مبلغ التصحيح');
+    }
     final revision = PermissionRuntime.authorizationRevision.value;
     final db = await instance.database;
     return db.transaction((txn) async {
@@ -9563,41 +9577,42 @@ class DatabaseHelper {
       final cashAccountId = (cashLines.single['account_id'] as num).toInt();
       await _requireLeafAccountTx(txn, cashAccountId, expectedType: 'Asset');
 
-      final targetRows = await txn.rawQuery(
-        '''
-        SELECT ci.id, ci.contract_id, ci.amount, ci.paid_amount,
-               ci.status, ci.due_date, c.tenant_id, c.status AS contract_status,
-               c.early_termination_date
-        FROM contract_installments ci
-        JOIN contracts c ON c.id = ci.contract_id
-        WHERE ci.id = ? AND c.tenant_id = ?
-          AND (c.status = 'Active'
-            OR (c.status = 'Terminated'
-              AND DATE(ci.due_date) <= DATE(c.early_termination_date)))
-          AND ci.status != 'Cancelled'
-        LIMIT 1
-        ''',
-        [replacementInstallmentId, tenantId],
-      );
-      if (targetRows.isEmpty) {
-        throw StateError('القسط البديل لا يخص المستأجر أو أن عقده غير نشط');
-      }
-      final targetInvoices = await txn.query(
-        'tax_invoices',
-        columns: ['id'],
-        where: 'installment_id = ?',
-        whereArgs: [replacementInstallmentId],
-        limit: 1,
-      );
-      if (targetInvoices.isNotEmpty) {
-        throw StateError(
-          'القسط البديل مرتبط بفاتورة؛ لا يدعمه مسار التصحيح الحالي',
+      for (final targetId in targets.keys) {
+        final targetRows = await txn.rawQuery(
+          '''
+          SELECT ci.id, ci.contract_id, ci.amount, ci.paid_amount,
+                 ci.status, ci.due_date, c.tenant_id, c.status AS contract_status,
+                 c.early_termination_date
+          FROM contract_installments ci
+          JOIN contracts c ON c.id = ci.contract_id
+          WHERE ci.id = ? AND c.tenant_id = ?
+            AND (c.status = 'Active'
+              OR (c.status = 'Terminated'
+                AND DATE(ci.due_date) <= DATE(c.early_termination_date)))
+            AND ci.status != 'Cancelled'
+          LIMIT 1
+          ''',
+          [targetId, tenantId],
         );
+        if (targetRows.isEmpty) {
+          throw StateError('القسط البديل لا يخص المستأجر أو أن عقده غير نشط');
+        }
+        final targetInvoices = await txn.query(
+          'tax_invoices',
+          columns: ['id'],
+          where: 'installment_id = ?',
+          whereArgs: [targetId],
+          limit: 1,
+        );
+        if (targetInvoices.isNotEmpty) {
+          throw StateError(
+            'القسط البديل مرتبط بفاتورة؛ لا يدعمه مسار التصحيح الحالي',
+          );
+        }
       }
-
       final affectedInstallmentIds = <int>{
         ...sourceByInstallment.keys,
-        replacementInstallmentId,
+        ...targets.keys,
       };
       final oldInstallments = <int, Map<String, Object?>>{};
       for (final installmentId in affectedInstallmentIds) {
@@ -9643,23 +9658,24 @@ class DatabaseHelper {
         }
         oldInstallments[installmentId] = installment;
       }
-      final target = oldInstallments[replacementInstallmentId]!;
-      final targetTotalMinor = InternalTax.toMinorUnits(
-        (target['amount'] as num).toDouble(),
-      );
-      final targetPaidMinor = InternalTax.toMinorUnits(
-        (target['paid_amount'] as num?)?.toDouble() ?? 0,
-      );
-      final targetAfterReverseMinor =
-          targetPaidMinor -
-          (sourceByInstallment[replacementInstallmentId] ?? 0);
-      if (targetAfterReverseMinor < 0 ||
-          correctedMinor > targetTotalMinor - targetAfterReverseMinor) {
-        throw StateError(
-          'المبلغ الصحيح يتجاوز المتبقي المتاح على القسط البديل',
+      for (final targetId in targets.keys) {
+        final target = oldInstallments[targetId]!;
+        final targetTotalMinor = InternalTax.toMinorUnits(
+          (target['amount'] as num).toDouble(),
         );
+        final targetPaidMinor = InternalTax.toMinorUnits(
+          (target['paid_amount'] as num?)?.toDouble() ?? 0,
+        );
+        final targetAfterReverseMinor =
+            targetPaidMinor -
+            (sourceByInstallment[targetId] ?? 0);
+        if (targetAfterReverseMinor < 0 ||
+            targets[targetId]! > targetTotalMinor - targetAfterReverseMinor) {
+          throw StateError(
+            'المبلغ الصحيح يتجاوز المتبقي المتاح على القسط البديل',
+          );
+        }
       }
-
       final reverseDescription =
           'عكس تصحيح سند قبض رقم $sourceVoucherId: $normalizedReason';
       final reversalJournalId = await txn.insert('journal_entries', {
@@ -9698,10 +9714,6 @@ class DatabaseHelper {
         'description': replacementJournalDescription,
         'is_posted': 1,
       });
-      final targetCostCenterId = await _installmentCostCenterTx(
-        txn,
-        replacementInstallmentId,
-      );
       await txn.insert('journal_lines', {
         'journal_entry_id': replacementJournalId,
         'account_id': cashAccountId,
@@ -9709,14 +9721,16 @@ class DatabaseHelper {
         'credit': 0.0,
         'description': replacementJournalDescription,
       });
-      await txn.insert('journal_lines', {
-        'journal_entry_id': replacementJournalId,
-        'account_id': tenantAccountId,
-        'debit': 0.0,
-        'credit': correctedAmount,
-        'cost_center_id': targetCostCenterId,
-        'description': replacementJournalDescription,
-      });
+      for (final entry in targets.entries) {
+        await txn.insert('journal_lines', {
+          'journal_entry_id': replacementJournalId,
+          'account_id': tenantAccountId,
+          'debit': 0.0,
+          'credit': entry.value / 100.0,
+          'cost_center_id': await _installmentCostCenterTx(txn, entry.key),
+          'description': replacementJournalDescription,
+        });
+      }
       await _updateBalanceTx(txn, cashAccountId, correctedAmount, 0.0);
       await _updateBalanceTx(txn, tenantAccountId, 0.0, correctedAmount);
       final replacementVoucherId = await txn.insert('vouchers', {
@@ -9731,22 +9745,23 @@ class DatabaseHelper {
         'payment_reference': source['payment_reference'],
         'payment_bank_name': source['payment_bank_name'],
       });
-      await txn.insert('voucher_installment_allocations', {
-        'voucher_id': replacementVoucherId,
-        'installment_id': replacementInstallmentId,
-        'amount': correctedAmount,
-      });
       final actorId = await _verifiedAuditUserId(txn);
-      await txn.insert('collection_allocations', {
-        'voucher_id': replacementVoucherId,
-        'installment_id': replacementInstallmentId,
-        'invoice_id': null,
-        'amount_minor': correctedMinor,
-        'rent_amount_minor': correctedMinor,
-        'tax_amount_minor': 0,
-        'created_by': actorId,
-      });
-
+      for (final entry in targets.entries) {
+        await txn.insert('voucher_installment_allocations', {
+          'voucher_id': replacementVoucherId,
+          'installment_id': entry.key,
+          'amount': entry.value / 100.0,
+        });
+        await txn.insert('collection_allocations', {
+          'voucher_id': replacementVoucherId,
+          'installment_id': entry.key,
+          'invoice_id': null,
+          'amount_minor': entry.value,
+          'rent_amount_minor': entry.value,
+          'tax_amount_minor': 0,
+          'created_by': actorId,
+        });
+      }
       final correctionId = await txn.insert('tenant_receipt_corrections', {
         'source_receipt_voucher_id': sourceVoucherId,
         'reversal_voucher_id': reversalVoucherId,
@@ -9774,7 +9789,7 @@ class DatabaseHelper {
         final newPaidMinor =
             oldPaidMinor -
             (sourceByInstallment[installmentId] ?? 0) +
-            (installmentId == replacementInstallmentId ? correctedMinor : 0);
+            (targets[installmentId] ?? 0);
         if (newPaidMinor < 0 || newPaidMinor > totalMinor) {
           throw StateError('تغيير رصيد القسط الناتج غير صالح؛ أُلغيت المعاملة');
         }
@@ -9807,7 +9822,10 @@ class DatabaseHelper {
           'replacement_receipt_voucher_id': replacementVoucherId,
           'replacement_journal_entry_id': replacementJournalId,
           'replacement_amount_minor': correctedMinor,
-          'replacement_installment_id': replacementInstallmentId,
+          if (targets.length == 1) 'replacement_installment_id': targets.keys.single,
+          'replacement_allocations_minor': {
+            for (final entry in targets.entries) entry.key.toString(): entry.value,
+          },
           'correction_date': correctionDate,
           'reason': normalizedReason,
           'new_description': normalizedDescription,

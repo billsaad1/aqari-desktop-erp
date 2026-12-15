@@ -339,7 +339,9 @@ class _VoucherDetailsDialogState extends State<_VoucherDetailsDialog> {
       final storedParty = voucher['stored_party_name']?.toString().trim() ?? '';
       // Older general vouchers copied the description into the party field.
       final partyName = voucherType.contains('عام')
-          ? (storedParty == voucher['description']?.toString().trim() ? '' : storedParty)
+          ? (storedParty == voucher['description']?.toString().trim()
+                ? ''
+                : storedParty)
           : voucher['party_name']?.toString().trim() ?? '';
       final currentTenantName =
           voucher['current_tenant_name']?.toString().trim() ?? '';
@@ -394,7 +396,10 @@ class _VoucherDetailsDialogState extends State<_VoucherDetailsDialog> {
     }
   }
 
-  Future<void> _correctReceiptDescription(String currentDescription, {bool general = false}) async {
+  Future<void> _correctReceiptDescription(
+    String currentDescription, {
+    bool general = false,
+  }) async {
     if (_isWorking) return;
     final descriptionController = TextEditingController(
       text: currentDescription,
@@ -561,7 +566,9 @@ class _VoucherDetailsDialogState extends State<_VoucherDetailsDialog> {
         ? originalInstallmentId
         : (candidates.first['installment_id'] as num).toInt();
     var confirmsActualAmount = false;
-    final correctionDate = DateFormat('yyyy-MM-dd').format(DateTime.now());
+    var split = false;
+    final portions = <int, int>{};
+    var correctionDate = DateFormat('yyyy-MM-dd').format(DateTime.now());
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
@@ -596,33 +603,111 @@ class _VoucherDetailsDialogState extends State<_VoucherDetailsDialog> {
                       },
                     ),
                     const SizedBox(height: 12),
-                    DropdownButtonFormField<int>(
-                      initialValue: selectedInstallmentId,
-                      isExpanded: true,
-                      decoration: const InputDecoration(
-                        labelText: 'القسط / العقار / الوحدة الصحيح',
-                        border: OutlineInputBorder(),
-                      ),
-                      items: candidates.map((row) {
-                        final id = (row['installment_id'] as num).toInt();
-                        final remaining =
-                            (row['remaining_after_reversal'] as num?)
-                                ?.toDouble() ??
-                            0;
-                        return DropdownMenuItem<int>(
-                          value: id,
-                          child: Text(
-                            'العقار ${row['property_name']} — الوحدة ${row['unit_number']} — العقد ${row['contract_id']} — القسط $id (${row['due_date']}) — المتاح ${NumberFormat('#,##0.00').format(remaining)}',
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        );
-                      }).toList(),
-                      onChanged: (value) =>
-                          setDialogState(() => selectedInstallmentId = value),
-                      validator: (value) =>
-                          value == null ? 'اختر القسط الصحيح' : null,
+                    SwitchListTile(
+                      title: const Text('توزيع المبلغ على عدة أقساط'),
+                      value: split,
+                      onChanged: (value) => setDialogState(() {
+                        split = value;
+                        portions.clear();
+                        confirmsActualAmount = false;
+                      }),
                     ),
+                    if (split) ...[
+                      for (final row in candidates)
+                        TextFormField(
+                          key: ValueKey(row['installment_id']),
+                          decoration: InputDecoration(
+                            labelText:
+                                '${row['property_name']} • وحدة ${row['unit_number']} • عقد ${row['contract_id']} • ${row['due_date']}',
+                            helperText:
+                                'القسط ${row['installment_id']} • المتاح ${row['remaining_after_reversal']}',
+                          ),
+                          validator: (value) {
+                            final text = value?.trim() ?? '';
+                            if (text.isEmpty) return null;
+                            if (!RegExp(
+                              r'^[0-9]+([.][0-9]{1,2})?$',
+                            ).hasMatch(text))
+                              return 'أدخل مبلغًا بمنزلتين عشريتين كحد أقصى';
+                            final amount = double.tryParse(text);
+                            if (amount == null ||
+                                amount <= 0 ||
+                                amount >
+                                    (row['remaining_after_reversal'] as num))
+                              return 'المبلغ خارج الرصيد المتاح';
+                            return null;
+                          },
+                          onChanged: (value) => setDialogState(() {
+                            final id = row['installment_id'] as int;
+                            final amount = double.tryParse(value.trim());
+                            portions.remove(id);
+                            if (amount != null &&
+                                amount.isFinite &&
+                                amount > 0 &&
+                                amount <=
+                                    (row['remaining_after_reversal'] as num)) {
+                              portions[id] = (amount * 100).round();
+                            }
+                            confirmsActualAmount = false;
+                          }),
+                        ),
+                      FormField<int>(
+                        validator: (_) {
+                          final total = double.tryParse(
+                            amountController.text.trim().replaceAll(',', ''),
+                          );
+                          if (total == null ||
+                              !total.isFinite ||
+                              portions.length < 2 ||
+                              portions.values.fold<int>(0, (a, b) => a + b) !=
+                                  (total * 100).round()) {
+                            return 'وزع كامل المبلغ على قسطين على الأقل';
+                          }
+                          return null;
+                        },
+                        builder: (field) => Column(
+                          children: [
+                            Text(
+                              'إجمالي التخصيص: ${(portions.values.fold<int>(0, (a, b) => a + b) / 100).toStringAsFixed(2)}',
+                            ),
+                            if (field.hasError)
+                              Text(
+                                field.errorText!,
+                                style: TextStyle(
+                                  color: Theme.of(context).colorScheme.error,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ] else
+                      DropdownButtonFormField<int>(
+                        initialValue: selectedInstallmentId,
+                        isExpanded: true,
+                        decoration: const InputDecoration(
+                          labelText: 'القسط / العقار / الوحدة الصحيح',
+                          border: OutlineInputBorder(),
+                        ),
+                        items: candidates.map((row) {
+                          final id = (row['installment_id'] as num).toInt();
+                          final remaining =
+                              (row['remaining_after_reversal'] as num?)
+                                  ?.toDouble() ??
+                              0;
+                          return DropdownMenuItem<int>(
+                            value: id,
+                            child: Text(
+                              'العقار ${row['property_name']} — الوحدة ${row['unit_number']} — العقد ${row['contract_id']} — القسط $id (${row['due_date']}) — المتاح ${NumberFormat('#,##0.00').format(remaining)}',
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          );
+                        }).toList(),
+                        onChanged: (value) =>
+                            setDialogState(() => selectedInstallmentId = value),
+                        validator: (value) =>
+                            value == null ? 'اختر القسط الصحيح' : null,
+                      ),
                     const SizedBox(height: 12),
                     TextFormField(
                       controller: descriptionController,
@@ -653,7 +738,25 @@ class _VoucherDetailsDialogState extends State<_VoucherDetailsDialog> {
                     ),
                     Align(
                       alignment: AlignmentDirectional.centerStart,
-                      child: Text('تاريخ القيدين: $correctionDate'),
+                      child: TextButton.icon(
+                        icon: const Icon(Icons.date_range),
+                        label: Text('تاريخ القيدين: $correctionDate'),
+                        onPressed: () async {
+                          final date = await showDatePicker(
+                            context: context,
+                            initialDate: DateTime.parse(correctionDate),
+                            firstDate: DateTime(1900),
+                            lastDate: DateTime.now(),
+                          );
+                          if (date != null && context.mounted)
+                            setDialogState(() {
+                              correctionDate = DateFormat(
+                                'yyyy-MM-dd',
+                              ).format(date);
+                              confirmsActualAmount = false;
+                            });
+                        },
+                      ),
                     ),
                     CheckboxListTile(
                       contentPadding: EdgeInsets.zero,
@@ -708,7 +811,8 @@ class _VoucherDetailsDialogState extends State<_VoucherDetailsDialog> {
       final replacementVoucherId = await DatabaseHelper.instance
           .correctTenantReceiptVoucher(
             sourceVoucherId: widget.voucherId,
-            replacementInstallmentId: selectedInstallmentId!,
+            replacementInstallmentId: split ? null : selectedInstallmentId!,
+            replacementAllocationsMinor: split ? portions : null,
             correctedAmount: correctedAmount,
             correctionDate: correctionDate,
             description: descriptionController.text,
@@ -975,7 +1079,10 @@ class _VoucherDetailsDialogState extends State<_VoucherDetailsDialog> {
         '${NumberFormat('#,##0.00').format(amount)} $_currency',
       ),
       if (isReceipt)
-        _detailTile('طريقة القبض', receiptPaymentLabel ?? 'غير مسجلة في هذا السند'),
+        _detailTile(
+          'طريقة القبض',
+          receiptPaymentLabel ?? 'غير مسجلة في هذا السند',
+        ),
       if (isReceipt && (paymentReference?.isNotEmpty ?? false))
         _detailTile('رقم الشيك / مرجع الحوالة', paymentReference!),
       if (isReceipt && (paymentBankName?.isNotEmpty ?? false))

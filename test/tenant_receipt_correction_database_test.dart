@@ -156,6 +156,58 @@ void main() {
   }
 
   test(
+    'split replacement validates totals and each balance, then reverses once',
+    () async {
+      final f = await createReceiptFixture();
+      final db = await helper.database;
+      final first = f['original_installment_id'] as int;
+      final second = f['replacement_installment_id'] as int;
+      Future<int> replace(Map<int, int> parts, double total) =>
+          helper.correctTenantReceiptVoucher(
+            sourceVoucherId: f['source_voucher_id'] as int,
+            replacementAllocationsMinor: parts,
+            correctedAmount: total,
+            correctionDate: '2026-05-01',
+            description: 'توزيع',
+            reason: 'تصحيح التخصيص',
+          );
+      await expectLater(
+        replace({first: 4000, second: 3000}, 75),
+        throwsArgumentError,
+      );
+      await expectLater(
+        replace({first: 4000, second: 10100}, 141),
+        throwsStateError,
+      );
+      expect(await db.query('vouchers'), hasLength(1));
+      final id = await replace({first: 4001, second: 3499}, 75);
+      final lines = await db.query(
+        'collection_allocations',
+        where: 'voucher_id = ?',
+        whereArgs: [id],
+        orderBy: 'installment_id',
+      );
+      expect(lines.map((l) => l['amount_minor']), [4001, 3499]);
+      final installments = await db.query(
+        'contract_installments',
+        orderBy: 'id',
+      );
+      expect(installments.map((r) => r['paid_amount']), [40.01, 34.99]);
+      final report = await helper.getTenantCollectionReport(
+        startDate: '2026-01-01',
+        endDate: '2026-05-01',
+      );
+      expect(report.netCollectedMinor, 7500);
+      expect(report.linkedReceiptCorrectionsMinor, 10000);
+      await expectLater(
+        replace({first: 4001, second: 3499}, 75),
+        throwsStateError,
+      );
+      expect(await db.query('vouchers'), hasLength(3));
+    },
+  );
+
+  test(
     'unit aging uses posted entries through cutoff and keeps vacant units',
     () async {
       final fixture = await createReceiptFixture();
