@@ -13740,6 +13740,92 @@ class DatabaseHelper {
     );
   }
 
+  /// Current contract-level scheduled obligations and documented allocations.
+  /// Historical contracts remain separate; unidentified legacy payments are
+  /// not assigned to a payment channel.
+  Future<List<Map<String, dynamic>>> getPropertyUnitFinancialRows(int propertyId) async {
+    PermissionRuntime.require('reports', AppPermissionAction.view);
+    if (propertyId <= 0) throw ArgumentError('العقار غير صالح');
+    final db = await instance.database;
+    final rows = await db.rawQuery("""
+      WITH selected_contracts AS (
+        SELECT c.* FROM contracts c JOIN units u ON u.id = c.unit_id
+        WHERE u.property_id = ?
+      ), installments AS (
+        SELECT i.* FROM contract_installments i
+        JOIN selected_contracts c ON c.id = i.contract_id
+        WHERE i.status != 'Cancelled'
+      ), credits AS (
+        SELECT n.invoice_id, SUM(n.total_amount_minor) AS amount_minor
+        FROM credit_notes n JOIN journal_entries j ON j.id = n.journal_entry_id
+        WHERE n.status = 'posted' AND j.is_posted = 1
+        GROUP BY n.invoice_id
+      ), obligations AS (
+        SELECT i.contract_id,
+          SUM(CASE WHEN j.is_posted = 1 THEN
+            CAST(ROUND(ti.total_amount * 100) AS INTEGER) - COALESCE(cr.amount_minor, 0)
+            ELSE CAST(ROUND(i.amount * 100) AS INTEGER) END) AS obligation_minor
+        FROM installments i
+        LEFT JOIN tax_invoices ti ON ti.installment_id = i.id AND ti.contract_id = i.contract_id
+        LEFT JOIN journal_entries j ON j.id = ti.journal_entry_id
+        LEFT JOIN credits cr ON cr.invoice_id = ti.id
+        GROUP BY i.contract_id
+      ), refunds AS (
+        SELECT r.collection_allocation_id, SUM(r.amount_minor) AS amount_minor
+        FROM refund_allocations r
+        JOIN vouchers v ON v.id = r.refund_voucher_id
+        JOIN journal_entries j ON j.id = v.journal_entry_id AND j.is_posted = 1
+        WHERE v.voucher_type = 'رد مستأجر'
+        GROUP BY r.collection_allocation_id
+      ), reversals AS (
+        SELECT a.collection_allocation_id, SUM(a.amount_minor) AS amount_minor
+        FROM tenant_receipt_correction_allocations a
+        JOIN tenant_receipt_corrections c ON c.id = a.correction_id
+        JOIN vouchers v ON v.id = c.reversal_voucher_id
+        JOIN journal_entries j ON j.id = v.journal_entry_id AND j.is_posted = 1
+        GROUP BY a.collection_allocation_id
+      ), net_allocations AS (
+        SELECT i.contract_id, v.payment_method,
+          a.amount_minor - COALESCE(r.amount_minor, 0) -
+          COALESCE(x.amount_minor, 0) AS net_minor
+        FROM collection_allocations a
+        JOIN installments i ON i.id = a.installment_id
+        JOIN selected_contracts c ON c.id = i.contract_id
+        JOIN vouchers v ON v.id = a.voucher_id AND v.tenant_id = c.tenant_id
+        JOIN journal_entries j ON j.id = v.journal_entry_id AND j.is_posted = 1
+        LEFT JOIN refunds r ON r.collection_allocation_id = a.id
+        LEFT JOIN reversals x ON x.collection_allocation_id = a.id
+        WHERE v.voucher_type = 'قبض مستأجر'
+      ), paid AS (
+        SELECT contract_id, SUM(net_minor) AS paid_minor,
+          SUM(CASE WHEN payment_method = 'cash' THEN net_minor ELSE 0 END) AS cash_minor,
+          SUM(CASE WHEN payment_method = 'bank_transfer' THEN net_minor ELSE 0 END) AS bank_minor,
+          SUM(CASE WHEN payment_method = 'check' THEN net_minor ELSE 0 END) AS check_minor
+        FROM net_allocations GROUP BY contract_id
+      )
+      SELECT u.id AS unit_id, u.unit_number, u.status AS unit_status,
+        c.id AS contract_id, c.status AS contract_status, t.id AS tenant_id,
+        t.name AS tenant_name, t.mobile,
+        COALESCE(o.obligation_minor, 0) AS obligation_minor,
+        COALESCE(p.paid_minor, 0) AS paid_minor,
+        COALESCE(p.cash_minor, 0) AS cash_minor,
+        COALESCE(p.bank_minor, 0) AS bank_minor,
+        COALESCE(p.check_minor, 0) AS check_minor,
+        COALESCE(p.paid_minor, 0) - COALESCE(p.cash_minor, 0) -
+          COALESCE(p.bank_minor, 0) - COALESCE(p.check_minor, 0) AS unknown_minor,
+        COALESCE(o.obligation_minor, 0) - COALESCE(p.paid_minor, 0) AS balance_minor
+      FROM units u
+      LEFT JOIN selected_contracts c ON c.unit_id = u.id
+      LEFT JOIN tenants t ON t.id = c.tenant_id
+      LEFT JOIN obligations o ON o.contract_id = c.id
+      LEFT JOIN paid p ON p.contract_id = c.id
+      WHERE u.property_id = ?
+      ORDER BY u.unit_number COLLATE NOCASE, u.id, c.start_date, c.id
+    """, [propertyId, propertyId]);
+    PermissionRuntime.require('reports', AppPermissionAction.view);
+    return rows;
+  }
+
   Future<List<Map<String, dynamic>>> searchTenantsAndContracts(
     String query,
   ) async {
