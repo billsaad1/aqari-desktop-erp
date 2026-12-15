@@ -249,7 +249,19 @@ extension Treasury on DatabaseHelper {
             )).single['total']
             as int;
     final lines = await tx.rawQuery(
-      '''SELECT l.id,l.account_id,j.id journal_id,substr(j.entry_date,1,10) day,a.name account,
+      '''WITH links AS (
+        SELECT voucher_id,installment_id FROM collection_allocations
+        UNION ALL SELECT r.refund_voucher_id,a.installment_id FROM refund_allocations r
+        JOIN collection_allocations a ON a.id=r.collection_allocation_id
+        UNION ALL SELECT c.reversal_voucher_id,a.installment_id FROM tenant_receipt_corrections c
+        JOIN collection_allocations a ON a.voucher_id=c.source_receipt_voucher_id
+      ), locations AS (
+        SELECT links.voucher_id,group_concat(DISTINCT p.name || ' / ' || un.unit_number) location
+        FROM links JOIN contract_installments i ON i.id=links.installment_id
+        JOIN contracts c ON c.id=i.contract_id JOIN units un ON un.id=c.unit_id
+        JOIN properties p ON p.id=un.property_id GROUP BY links.voucher_id
+      )
+      SELECT loc.location,t.name tenant,l.id,l.account_id,j.id journal_id,substr(j.entry_date,1,10) day,a.name account,
         COALESCE(NULLIF(l.description,''),j.description) description,
         CAST(ROUND(l.debit*100) AS INTEGER) incoming,CAST(ROUND(l.credit*100) AS INTEGER) outgoing,
         v.id voucher,v.party_name,v.payment_bank_name,COALESCE(v.payment_reference,tr.reference) reference,
@@ -259,6 +271,7 @@ extension Treasury on DatabaseHelper {
           AND al.action LIKE '%POSTED' ORDER BY al.id LIMIT 1)) actor
         FROM journal_lines l JOIN journal_entries j ON j.id=l.journal_entry_id JOIN accounts a ON a.id=l.account_id
         LEFT JOIN vouchers v ON v.id=(SELECT MIN(v2.id) FROM vouchers v2 WHERE v2.journal_entry_id=j.id HAVING COUNT(*)=1)
+        LEFT JOIN locations loc ON loc.voucher_id=v.id LEFT JOIN tenants t ON t.id=v.tenant_id
         LEFT JOIN treasury_events tr ON tr.journal_id=j.id LEFT JOIN users u ON u.id=tr.created_by
         LEFT JOIN treasury_events m ON m.matched_line_id=l.id
         WHERE j.is_posted=1 AND l.account_id IN ($list) AND j.entry_date>=? AND substr(j.entry_date,1,10)<=?

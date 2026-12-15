@@ -309,6 +309,8 @@ class _TreasuryScreenState extends State<TreasuryScreen> {
     'journal_id': 'القيد',
     'voucher': 'السند',
     'operation': 'العملية',
+    'tenant': 'المستأجر',
+    'location': 'العقار / الوحدة',
     'party_name': 'الطرف',
     'description': 'البيان',
     'payment_bank_name': 'البنك',
@@ -535,7 +537,7 @@ class _TreasuryScreenState extends State<TreasuryScreen> {
                   key: ValueKey(PermissionRuntime.authorizationRevision.value),
                   enabled: !busy,
                   decoration: const InputDecoration(
-                    hintText: 'بحث بالطرف أو البنك أو العملية أو المرجع',
+                    hintText: 'بحث بالعقار أو الوحدة أو المستأجر أو الطرف أو البنك أو العملية أو المرجع',
                   ),
                   onChanged: (s) =>
                       setState(() => search = s.trim().toLowerCase()),

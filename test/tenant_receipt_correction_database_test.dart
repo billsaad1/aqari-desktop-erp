@@ -188,6 +188,16 @@ void main() {
         orderBy: 'installment_id',
       );
       expect(lines.map((l) => l['amount_minor']), [4001, 3499]);
+      final treasury = await helper.treasuryStatement(
+        '2026-01-01',
+        '2026-05-01',
+      );
+      expect(treasury.lines, hasLength(3));
+      expect(
+        treasury.lines.map((r) => r['location']),
+        everyElement('عقار تصحيح سند / CR-1'),
+      );
+      expect(treasury.incoming - treasury.outgoing, 7500);
       final installments = await db.query(
         'contract_installments',
         orderBy: 'id',

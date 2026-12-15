@@ -95,16 +95,14 @@ void main() {
       'due_date': '2026-01-01',
       'status': 'Unpaid',
     });
-    final correctionTargetInstallmentId = await db.insert(
-      'contract_installments',
-      {
-        'contract_id': contractId,
-        'amount': 100.0,
-        'paid_amount': 0.0,
-        'due_date': '2026-02-01',
-        'status': 'Unpaid',
-      },
-    );
+    final correctionTargetInstallmentId = await db
+        .insert('contract_installments', {
+          'contract_id': contractId,
+          'amount': 100.0,
+          'paid_amount': 0.0,
+          'due_date': '2026-02-01',
+          'status': 'Unpaid',
+        });
     return {
       'db': db,
       'tenant_id': (tenant['id'] as num).toInt(),
@@ -172,177 +170,185 @@ void main() {
       '1101',
     );
     expect(
-      TenantReceiptPaymentMethod.displayLabel(method: voucher['payment_method']),
+      TenantReceiptPaymentMethod.displayLabel(
+        method: voucher['payment_method'],
+      ),
       'نقداً للصندوق',
     );
   });
 
-  test('bank transfer uses and snapshots the selected bank ledger account', () async {
-    final fixture = await createReceiptFixture();
-    final db = fixture['db'] as dynamic;
-    final bankId = await db.insert('banks', {
-      'name': 'مصرف الاختبار',
-      'account_id': fixture['bank_account_id'],
-    });
-    final options = await helper.getTenantReceiptBankOptions();
-    expect(
-      options.any((option) => option['bank_id'] == bankId),
-      isTrue,
-    );
+  test(
+    'bank transfer uses and snapshots the selected bank ledger account',
+    () async {
+      final fixture = await createReceiptFixture();
+      final db = fixture['db'] as dynamic;
+      final bankId = await db.insert('banks', {
+        'name': 'مصرف الاختبار',
+        'account_id': fixture['bank_account_id'],
+      });
+      final options = await helper.getTenantReceiptBankOptions();
+      expect(options.any((option) => option['bank_id'] == bankId), isTrue);
 
-    final voucherId = await postReceipt(
-      fixture,
-      account: fixture['bank_account_id']! as int,
-      method: TenantReceiptPaymentMethod.bankTransfer.databaseValue,
-      bankId: bankId,
-      reference: 'TRF-2026-0042',
-    );
-    final voucher = (await db.query(
-      'vouchers',
-      where: 'id = ?',
-      whereArgs: [voucherId],
-      limit: 1,
-    )).single;
-    final details = await helper.getTenantReceiptVoucherDetails(voucherId);
-    final debitLine = (details!['journal_lines'] as List)
-        .whereType<Map>()
-        .map((line) => Map<String, dynamic>.from(line))
-        .singleWhere((line) => (line['debit'] as num) > 0);
-
-    expect(voucher['payment_method'], 'bank_transfer');
-    expect(voucher['payment_reference'], 'TRF-2026-0042');
-    expect(voucher['payment_bank_name'], 'مصرف الاختبار');
-    expect(debitLine['account_id'], fixture['bank_account_id']);
-    expect(
-      TenantReceiptPaymentMethod.displayLabel(
-        method: voucher['payment_method'],
-        reference: voucher['payment_reference'],
-        bankName: voucher['payment_bank_name'],
-      ),
-      'حوالة بنكية — مصرف الاختبار — مرجع TRF-2026-0042',
-    );
-  });
-
-  test('bank transfer cannot post to an account different from selected bank', () async {
-    final fixture = await createReceiptFixture();
-    final db = fixture['db'] as dynamic;
-    final bankId = await db.insert('banks', {
-      'name': 'مصرف الحساب الثاني',
-      'account_id': fixture['bank_account_id'],
-    });
-
-    await expectLater(
-      postReceipt(
+      final voucherId = await postReceipt(
         fixture,
-        account: fixture['cash_account_id']! as int,
+        account: fixture['bank_account_id']! as int,
         method: TenantReceiptPaymentMethod.bankTransfer.databaseValue,
         bankId: bankId,
-      ),
-      throwsArgumentError,
-    );
-    final installment = (await db.query(
-      'contract_installments',
-      where: 'id = ?',
-      whereArgs: [fixture['installment_id']],
-      limit: 1,
-    )).single;
-    expect(installment['paid_amount'], 0.0);
-    expect(
-      await db.query(
+        reference: 'TRF-2026-0042',
+      );
+      final voucher = (await db.query(
         'vouchers',
-        where: "voucher_type = 'قبض مستأجر'",
-      ),
-      isEmpty,
-    );
-  });
+        where: 'id = ?',
+        whereArgs: [voucherId],
+        limit: 1,
+      )).single;
+      final details = await helper.getTenantReceiptVoucherDetails(voucherId);
+      final debitLine = (details!['journal_lines'] as List)
+          .whereType<Map>()
+          .map((line) => Map<String, dynamic>.from(line))
+          .singleWhere((line) => (line['debit'] as num) > 0);
 
-  test('check receipt requires a number and posts to the selected clearing account', () async {
-    final fixture = await createReceiptFixture();
-    final db = fixture['db'] as dynamic;
-    final cashRootId = await accountId(db, '11');
-    final clearingAccountId = await db.insert('accounts', {
-      'code': '1198',
-      'name': 'شيكات برسم التحصيل',
-      'parent_id': cashRootId,
-      'account_type': 'Asset',
-      'balance': 0.0,
-    });
+      expect(voucher['payment_method'], 'bank_transfer');
+      expect(voucher['payment_reference'], 'TRF-2026-0042');
+      expect(voucher['payment_bank_name'], 'مصرف الاختبار');
+      expect(debitLine['account_id'], fixture['bank_account_id']);
+      expect(
+        TenantReceiptPaymentMethod.displayLabel(
+          method: voucher['payment_method'],
+          reference: voucher['payment_reference'],
+          bankName: voucher['payment_bank_name'],
+        ),
+        'حوالة بنكية — مصرف الاختبار — مرجع TRF-2026-0042',
+      );
+    },
+  );
 
-    await expectLater(
-      postReceipt(
+  test(
+    'bank transfer cannot post to an account different from selected bank',
+    () async {
+      final fixture = await createReceiptFixture();
+      final db = fixture['db'] as dynamic;
+      final bankId = await db.insert('banks', {
+        'name': 'مصرف الحساب الثاني',
+        'account_id': fixture['bank_account_id'],
+      });
+
+      await expectLater(
+        postReceipt(
+          fixture,
+          account: fixture['cash_account_id']! as int,
+          method: TenantReceiptPaymentMethod.bankTransfer.databaseValue,
+          bankId: bankId,
+        ),
+        throwsArgumentError,
+      );
+      final installment = (await db.query(
+        'contract_installments',
+        where: 'id = ?',
+        whereArgs: [fixture['installment_id']],
+        limit: 1,
+      )).single;
+      expect(installment['paid_amount'], 0.0);
+      expect(
+        await db.query('vouchers', where: "voucher_type = 'قبض مستأجر'"),
+        isEmpty,
+      );
+    },
+  );
+
+  test(
+    'check receipt requires a number and posts to the selected clearing account',
+    () async {
+      final fixture = await createReceiptFixture();
+      final db = fixture['db'] as dynamic;
+      final cashRootId = await accountId(db, '11');
+      final clearingAccountId = await db.insert('accounts', {
+        'code': '1198',
+        'name': 'شيكات برسم التحصيل',
+        'parent_id': cashRootId,
+        'account_type': 'Asset',
+        'balance': 0.0,
+      });
+
+      await expectLater(
+        postReceipt(
+          fixture,
+          account: clearingAccountId,
+          method: TenantReceiptPaymentMethod.check.databaseValue,
+        ),
+        throwsArgumentError,
+      );
+
+      final voucherId = await postReceipt(
         fixture,
         account: clearingAccountId,
         method: TenantReceiptPaymentMethod.check.databaseValue,
-      ),
-      throwsArgumentError,
-    );
+        reference: 'CHQ-90817',
+        bankName: 'بنك إصدار الشيك',
+      );
+      final voucher = (await db.query(
+        'vouchers',
+        where: 'id = ?',
+        whereArgs: [voucherId],
+        limit: 1,
+      )).single;
+      final details = await helper.getTenantReceiptVoucherDetails(voucherId);
+      final debitLine = (details!['journal_lines'] as List)
+          .whereType<Map>()
+          .map((line) => Map<String, dynamic>.from(line))
+          .singleWhere((line) => (line['debit'] as num) > 0);
 
-    final voucherId = await postReceipt(
-      fixture,
-      account: clearingAccountId,
-      method: TenantReceiptPaymentMethod.check.databaseValue,
-      reference: 'CHQ-90817',
-      bankName: 'بنك إصدار الشيك',
-    );
-    final voucher = (await db.query(
-      'vouchers',
-      where: 'id = ?',
-      whereArgs: [voucherId],
-      limit: 1,
-    )).single;
-    final details = await helper.getTenantReceiptVoucherDetails(voucherId);
-    final debitLine = (details!['journal_lines'] as List)
-        .whereType<Map>()
-        .map((line) => Map<String, dynamic>.from(line))
-        .singleWhere((line) => (line['debit'] as num) > 0);
+      expect(voucher['payment_method'], 'check');
+      expect(voucher['payment_reference'], 'CHQ-90817');
+      expect(voucher['payment_bank_name'], 'بنك إصدار الشيك');
+      expect(debitLine['account_code'], '1198');
+      expect(
+        TenantReceiptPaymentMethod.displayLabel(
+          method: voucher['payment_method'],
+          reference: voucher['payment_reference'],
+          bankName: voucher['payment_bank_name'],
+        ),
+        'شيك رقم CHQ-90817 — بنك إصدار الشيك',
+      );
+    },
+  );
 
-    expect(voucher['payment_method'], 'check');
-    expect(voucher['payment_reference'], 'CHQ-90817');
-    expect(voucher['payment_bank_name'], 'بنك إصدار الشيك');
-    expect(debitLine['account_code'], '1198');
-    expect(
-      TenantReceiptPaymentMethod.displayLabel(
-        method: voucher['payment_method'],
-        reference: voucher['payment_reference'],
-        bankName: voucher['payment_bank_name'],
-      ),
-      'شيك رقم CHQ-90817 — بنك إصدار الشيك',
-    );
-  });
+  test(
+    'receipt correction preserves the original method, bank, and reference',
+    () async {
+      final fixture = await createReceiptFixture();
+      final db = fixture['db'] as dynamic;
+      final bankId = await db.insert('banks', {
+        'name': 'مصرف تصحيح القبض',
+        'account_id': fixture['bank_account_id'],
+      });
+      final sourceVoucherId = await postReceipt(
+        fixture,
+        account: fixture['bank_account_id']! as int,
+        method: TenantReceiptPaymentMethod.bankTransfer.databaseValue,
+        bankId: bankId,
+        reference: 'TRF-CORRECTION-1',
+      );
 
-  test('receipt correction preserves the original method, bank, and reference', () async {
-    final fixture = await createReceiptFixture();
-    final db = fixture['db'] as dynamic;
-    final bankId = await db.insert('banks', {
-      'name': 'مصرف تصحيح القبض',
-      'account_id': fixture['bank_account_id'],
-    });
-    final sourceVoucherId = await postReceipt(
-      fixture,
-      account: fixture['bank_account_id']! as int,
-      method: TenantReceiptPaymentMethod.bankTransfer.databaseValue,
-      bankId: bankId,
-      reference: 'TRF-CORRECTION-1',
-    );
+      final replacementVoucherId = await helper.correctTenantReceiptVoucher(
+        sourceVoucherId: sourceVoucherId,
+        replacementInstallmentId:
+            fixture['correction_target_installment_id']! as int,
+        correctedAmount: 100.0,
+        correctionDate: '2026-11-23',
+        description: 'تخصيص السند على القسط الصحيح',
+        reason: 'اختبار الحفاظ على بيانات القبض',
+      );
+      final details = await helper.getTenantReceiptVoucherDetails(
+        replacementVoucherId,
+      );
+      final voucher = Map<String, dynamic>.from(details!['voucher'] as Map);
 
-    final replacementVoucherId = await helper.correctTenantReceiptVoucher(
-      sourceVoucherId: sourceVoucherId,
-      replacementInstallmentId:
-          fixture['correction_target_installment_id']! as int,
-      correctedAmount: 100.0,
-      correctionDate: '2026-11-23',
-      description: 'تخصيص السند على القسط الصحيح',
-      reason: 'اختبار الحفاظ على بيانات القبض',
-    );
-    final details = await helper.getTenantReceiptVoucherDetails(
-      replacementVoucherId,
-    );
-    final voucher = Map<String, dynamic>.from(details!['voucher'] as Map);
-
-    expect(voucher['payment_method'], 'bank_transfer');
-    expect(voucher['payment_reference'], 'TRF-CORRECTION-1');
-    expect(voucher['payment_bank_name'], 'مصرف تصحيح القبض');
-  });
+      expect(voucher['payment_method'], 'bank_transfer');
+      expect(voucher['payment_reference'], 'TRF-CORRECTION-1');
+      expect(voucher['payment_bank_name'], 'مصرف تصحيح القبض');
+    },
+  );
 
   test(
     'v36 upgrade preserves unit rows and indexes normalized lookups',
@@ -358,10 +364,21 @@ void main() {
         'unit_number': ' A10 ',
       });
       await db.execute('DROP INDEX idx_units_property_number_normalized');
+      for (final table in [
+        'general_corrections',
+        'archived_documents',
+        'maintenance_jobs',
+        'treasury_events',
+      ]) {
+        await db.execute('DROP TABLE $table');
+      }
       await db.execute('PRAGMA user_version = 36');
       await helper.close();
       final upgraded = await helper.database;
-      expect((await upgraded.rawQuery('PRAGMA user_version')).single.values.single, 40);
+      expect(
+        (await upgraded.rawQuery('PRAGMA user_version')).single.values.single,
+        40,
+      );
       expect(
         (await upgraded.query(
           'units',
@@ -391,6 +408,9 @@ void main() {
     final names = columns.map((column) => column['name']).toSet();
 
     expect(DatabaseHelper.schemaVersion, 40);
-    expect(names, containsAll(['payment_method', 'payment_reference', 'payment_bank_name']));
+    expect(
+      names,
+      containsAll(['payment_method', 'payment_reference', 'payment_bank_name']),
+    );
   });
 }
