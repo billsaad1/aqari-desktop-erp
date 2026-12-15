@@ -1,4 +1,7 @@
 import 'dart:async';
+import 'dart:typed_data';
+import 'package:crypto/crypto.dart' show sha256;
+import 'package:image/image.dart' as img;
 import 'dart:convert';
 import 'dart:math' as math;
 import 'package:flutter/foundation.dart' show visibleForTesting;
@@ -38,13 +41,14 @@ import 'tenant_receipt_correction_schema.dart';
 import '../models/tenant_receipt_payment_method.dart';
 
 part 'treasury.dart';
+part 'property_operations.dart';
 part 'unit_financial_statement.dart';
 
 class DatabaseHelper {
   static final DatabaseHelper instance = DatabaseHelper._init();
   static Database? _database;
   static Future<Database>? _databaseOpening;
-  static const int _schemaVersion = 38;
+  static const int _schemaVersion = 39;
   static const int _maxFailedLoginAttempts = 5;
   static const Duration _loginLockoutDuration = Duration(minutes: 15);
   @visibleForTesting
@@ -483,6 +487,9 @@ class DatabaseHelper {
       throw StateError('إصدار مخطط قاعدة البيانات غير متوقع: $version');
     }
     const requiredColumns = <String, List<String>>{
+      'archived_documents':['id','content','digest','title','format','category','created_by','created_at'],
+      'maintenance_jobs':['id','property_id','unit_id','tenant_id','status','estimated_minor','actual_minor','expense_voucher_id','created_by','approved_by','closed_by'],
+      'treasury_events':['id','kind','account_id','reference','event_date','amount_minor','book_minor','journal_id','matched_line_id','created_by','approved_by'],
       'company_info': [
         'id',
         'name_ar',
@@ -1790,6 +1797,7 @@ class DatabaseHelper {
       await _ensureColumn(db, 'vouchers', 'payment_reference', 'TEXT');
       await _ensureColumn(db, 'vouchers', 'payment_bank_name', 'TEXT');
     }
+    if (oldVersion < 39) await _installOperations(db);
     if (oldVersion < 38) await _installTreasury(db);
     if (oldVersion < 37) {
       await DatabaseIntegrityMigrations.installUnitLookupIndex(db);
@@ -3029,6 +3037,7 @@ class DatabaseHelper {
       )
     ''');
 
+    await _installOperations(db);
     await _installTreasury(db);
     await _createRefundSchema(db);
     await TenantReceiptCorrectionSchema.install(db);

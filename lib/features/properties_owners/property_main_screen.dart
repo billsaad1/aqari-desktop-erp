@@ -1,3 +1,4 @@
+import 'operations_screen.dart';
 import 'package:flutter/material.dart';
 import '../../core/app_theme.dart';
 import 'package:provider/provider.dart';
@@ -19,7 +20,7 @@ class _PropertyMainScreenState extends State<PropertyMainScreen>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 2, vsync: this);
+    _tabController = TabController(length: 4, vsync: this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       Provider.of<PropertyProvider>(context, listen: false).loadInitialData();
     });
@@ -42,12 +43,19 @@ class _PropertyMainScreenState extends State<PropertyMainScreen>
           tabs: const [
             Tab(text: 'العقارات والوحدات'),
             Tab(text: 'الملاك'),
+            Tab(text: 'الصيانة'),
+            Tab(text: 'أرشيف المستندات'),
           ],
         ),
         Expanded(
           child: TabBarView(
             controller: _tabController,
-            children: const [PropertiesScreen(), OwnersScreen()],
+            children: const [
+              PropertiesScreen(),
+              OwnersScreen(),
+              OperationsScreen(archive: false),
+              OperationsScreen(archive: true),
+            ],
           ),
         ),
       ],

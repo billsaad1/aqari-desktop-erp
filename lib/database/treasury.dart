@@ -37,8 +37,16 @@ extension Treasury on DatabaseHelper {
     AppPermissionAction permission,
     Future<T> Function(Transaction, int) operation,
   ) async {
-    PermissionRuntime.require('accounting', AppPermissionAction.view);
-    PermissionRuntime.require('accounting', permission);
+    return _sessionTx('accounting', permission, operation);
+  }
+
+  Future<T> _sessionTx<T>(
+    String module,
+    AppPermissionAction permission,
+    Future<T> Function(Transaction, int) operation,
+  ) async {
+    PermissionRuntime.require(module, AppPermissionAction.view);
+    PermissionRuntime.require(module, permission);
     final revision = PermissionRuntime.authorizationRevision.value;
     final db = await database;
     return db.transaction((tx) async {
