@@ -1,3 +1,4 @@
+import 'treasury_screen.dart';
 import 'package:flutter/material.dart';
 import '../../core/app_theme.dart';
 import 'chart_of_accounts_screen.dart';
@@ -19,7 +20,7 @@ class _AccountingMainScreenState extends State<AccountingMainScreen>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 5, vsync: this);
+    _tabController = TabController(length: 6, vsync: this);
   }
 
   @override
@@ -43,6 +44,7 @@ class _AccountingMainScreenState extends State<AccountingMainScreen>
             Tab(text: 'سند قبض عام'),
             Tab(text: 'سند صرف عام'),
             Tab(text: 'سداد مستحقات المالك'),
+            Tab(text: 'الخزينة والمطابقة'),
           ],
         ),
         Expanded(
@@ -54,6 +56,7 @@ class _AccountingMainScreenState extends State<AccountingMainScreen>
               GeneralVoucherScreen(voucherType: 'قبض عام'),
               GeneralVoucherScreen(voucherType: 'صرف عام'),
               OwnerSettlementScreen(),
+              TreasuryScreen(),
             ],
           ),
         ),

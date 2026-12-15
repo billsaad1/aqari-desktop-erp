@@ -37,11 +37,13 @@ import 'property_sale_schema.dart';
 import 'tenant_receipt_correction_schema.dart';
 import '../models/tenant_receipt_payment_method.dart';
 
+part 'treasury.dart';
+
 class DatabaseHelper {
   static final DatabaseHelper instance = DatabaseHelper._init();
   static Database? _database;
   static Future<Database>? _databaseOpening;
-  static const int _schemaVersion = 37;
+  static const int _schemaVersion = 38;
   static const int _maxFailedLoginAttempts = 5;
   static const Duration _loginLockoutDuration = Duration(minutes: 15);
   @visibleForTesting
@@ -1787,6 +1789,7 @@ class DatabaseHelper {
       await _ensureColumn(db, 'vouchers', 'payment_reference', 'TEXT');
       await _ensureColumn(db, 'vouchers', 'payment_bank_name', 'TEXT');
     }
+    if (oldVersion < 38) await _installTreasury(db);
     if (oldVersion < 37) {
       await DatabaseIntegrityMigrations.installUnitLookupIndex(db);
     }
@@ -3025,6 +3028,7 @@ class DatabaseHelper {
       )
     ''');
 
+    await _installTreasury(db);
     await _createRefundSchema(db);
     await TenantReceiptCorrectionSchema.install(db);
     await CreditNoteSchema.installGuards(db);
