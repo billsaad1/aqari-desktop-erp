@@ -9101,6 +9101,62 @@ class DatabaseHelper {
     });
   }
 
+  /// Correct the header of an ordinary general voucher without changing
+  /// its financial lines or overwriting distinct line descriptions.
+  Future<void> correctGeneralVoucherDescription({
+    required int voucherId,
+    required String newDescription,
+    required String reason,
+  }) async {
+    PermissionRuntime.require('accounting', AppPermissionAction.edit);
+    final description = newDescription.trim();
+    final explanation = reason.trim();
+    if (description.isEmpty || description.length > 500 ||
+        explanation.isEmpty || explanation.length > 500) {
+      throw ArgumentError('البيان وسبب التعديل مطلوبان (حتى 500 حرف)');
+    }
+    final db = await instance.database;
+    await db.transaction((txn) async {
+      PermissionRuntime.require('accounting', AppPermissionAction.edit);
+      final rows = await txn.rawQuery("""
+        SELECT v.*, j.entry_date, j.is_posted
+        FROM vouchers v JOIN journal_entries j ON j.id = v.journal_entry_id
+        WHERE v.id = ? AND v.voucher_type IN ('قبض عام', 'صرف عام')
+        AND j.is_posted = 1
+        AND NOT EXISTS (SELECT 1 FROM owner_settlements os WHERE os.voucher_id = v.id)
+      """, [voucherId]);
+      if (rows.length != 1) throw StateError('السند غير مؤهل للتعديل العام');
+      final row = rows.single;
+      final journalId = row['journal_entry_id'];
+      final date = row['entry_date']?.toString() ?? '';
+      final voucherDate = row['voucher_date']?.toString() ?? '';
+      if (!_isIsoCalendarDate(date) || !_isIsoCalendarDate(voucherDate)) {
+        throw StateError('تاريخ المستند غير صالح');
+      }
+      final locked = await txn.rawQuery("""
+        SELECT id FROM accounting_periods
+        WHERE status IN ('locked', 'closed') AND
+        (? BETWEEN start_date AND end_date OR ? BETWEEN start_date AND end_date)
+      """, [date, voucherDate]);
+      if (locked.isNotEmpty) throw StateError('الفترة المحاسبية مقفلة');
+      final linked = await txn.query('vouchers', columns: ['id'],
+          where: 'journal_entry_id = ?', whereArgs: [journalId]);
+      if (linked.length != 1) throw StateError('القيد مرتبط بأكثر من سند');
+      final old = row['description']?.toString() ?? '';
+      if (old.trim() == description) throw StateError('البيان لم يتغير');
+      await txn.update('vouchers', {'description': description},
+          where: 'id = ?', whereArgs: [voucherId]);
+      await txn.update('journal_entries', {'description': description},
+          where: 'id = ?', whereArgs: [journalId]);
+      await _recordAuditTx(txn,
+        action: 'GENERAL_VOUCHER_DESCRIPTION_CORRECTED',
+        entityType: 'voucher', entityId: voucherId,
+        amountMinor: InternalTax.toMinorUnits((row['amount'] as num).toDouble()),
+        details: {'old_description': old, 'new_description': description,
+          'reason': explanation, 'journal_entry_id': journalId});
+    });
+  }
+
   Future<List<Map<String, dynamic>>> getTenantReceiptCorrectionInstallments(
     int sourceVoucherId,
   ) async {
