@@ -344,12 +344,53 @@ void main() {
     expect(voucher['payment_bank_name'], 'مصرف تصحيح القبض');
   });
 
+  test(
+    'v36 upgrade preserves unit rows and indexes normalized lookups',
+    () async {
+      final db = await helper.database;
+      final owner = await db.insert('owners', {'name': 'مالك'});
+      final property = await db.insert('properties', {
+        'name': 'عقار',
+        'owner_id': owner,
+      });
+      final unit = await db.insert('units', {
+        'property_id': property,
+        'unit_number': ' A10 ',
+      });
+      await db.execute('DROP INDEX idx_units_property_number_normalized');
+      await db.execute('PRAGMA user_version = 36');
+      await helper.close();
+      final upgraded = await helper.database;
+      expect((await upgraded.rawQuery('PRAGMA user_version')).single.values.single, 37);
+      expect(
+        (await upgraded.query(
+          'units',
+          where: 'id = ?',
+          whereArgs: [unit],
+        )).single['unit_number'],
+        ' A10 ',
+      );
+      final plan = await upgraded.rawQuery(
+        'EXPLAIN QUERY PLAN SELECT 1 FROM units WHERE property_id = ? AND lower(trim(unit_number)) = ?',
+        [property, 'a10'],
+      );
+      expect(plan.toString(), contains('idx_units_property_number_normalized'));
+      await expectLater(
+        upgraded.insert('units', {
+          'property_id': property,
+          'unit_number': 'a10',
+        }),
+        throwsA(anything),
+      );
+    },
+  );
+
   test('new schema contains persistent payment method fields', () async {
     final db = await helper.database;
     final columns = await db.rawQuery('PRAGMA table_info(vouchers)');
     final names = columns.map((column) => column['name']).toSet();
 
-    expect(DatabaseHelper.schemaVersion, 36);
+    expect(DatabaseHelper.schemaVersion, 37);
     expect(names, containsAll(['payment_method', 'payment_reference', 'payment_bank_name']));
   });
 }

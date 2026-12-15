@@ -41,7 +41,7 @@ class DatabaseHelper {
   static final DatabaseHelper instance = DatabaseHelper._init();
   static Database? _database;
   static Future<Database>? _databaseOpening;
-  static const int _schemaVersion = 36;
+  static const int _schemaVersion = 37;
   static const int _maxFailedLoginAttempts = 5;
   static const Duration _loginLockoutDuration = Duration(minutes: 15);
   @visibleForTesting
@@ -1787,6 +1787,9 @@ class DatabaseHelper {
       await _ensureColumn(db, 'vouchers', 'payment_reference', 'TEXT');
       await _ensureColumn(db, 'vouchers', 'payment_bank_name', 'TEXT');
     }
+    if (oldVersion < 37) {
+      await DatabaseIntegrityMigrations.installUnitLookupIndex(db);
+    }
   }
 
   /// Rebuilds `audit_logs` without a foreign key on `user_id`.
@@ -2840,6 +2843,7 @@ class DatabaseHelper {
       )
     ''');
     await DatabaseIntegrityMigrations.installUnitNumberGuards(db);
+    await DatabaseIntegrityMigrations.installUnitLookupIndex(db);
 
     // 7. Tenants and Contracts
     await db.execute('''

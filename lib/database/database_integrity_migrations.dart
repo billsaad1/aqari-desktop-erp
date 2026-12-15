@@ -13,6 +13,14 @@ class DatabaseIntegrityMigrations {
     await installUnitNumberGuards(db);
   }
 
+  // Non-unique so that upgrades preserve legacy duplicates for review.
+  static Future<void> installUnitLookupIndex(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE INDEX IF NOT EXISTS idx_units_property_number_normalized
+      ON units (property_id, lower(trim(unit_number)))
+    ''');
+  }
+
   /// Blocks future duplicate unit numbers, retaining any legacy duplicates for
   /// explicit user review instead of silently renumbering or deleting records.
   static Future<void> installUnitNumberGuards(DatabaseExecutor db) async {
