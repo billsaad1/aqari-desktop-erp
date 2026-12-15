@@ -7,6 +7,7 @@ import 'smart_inquiry_screen.dart';
 import 'occupancy_report_screen.dart';
 import 'account_statement_screen.dart';
 import 'property_unit_inquiry_screen.dart';
+import 'property_unit_financial_screen.dart';
 import 'owner_statement_screen.dart';
 import 'tenant_statement_screen.dart';
 import 'trial_balance_screen.dart';
@@ -31,7 +32,7 @@ class _ReportsMainScreenState extends State<ReportsMainScreen>
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 16, vsync: this);
+    _tabController = TabController(length: 17, vsync: this);
   }
 
   @override
@@ -66,6 +67,7 @@ class _ReportsMainScreenState extends State<ReportsMainScreen>
             Tab(text: 'كشف حساب العقار'),
             Tab(text: 'أعمار ديون المستأجرين'),
             Tab(text: 'مطابقة السجلات الفرعية والأستاذ'),
+            Tab(text: 'كشف حساب الوحدات'),
           ],
         ),
         Expanded(
@@ -88,6 +90,7 @@ class _ReportsMainScreenState extends State<ReportsMainScreen>
               PropertyStatementScreen(),
               TenantAgingReportScreen(),
               InternalSubledgerReconciliationScreen(),
+              PropertyUnitFinancialScreen(),
             ],
           ),
         ),
