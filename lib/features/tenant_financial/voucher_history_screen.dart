@@ -391,7 +391,7 @@ class _VoucherDetailsDialogState extends State<_VoucherDetailsDialog> {
     }
   }
 
-  Future<void> _correctReceiptDescription(String currentDescription) async {
+  Future<void> _correctReceiptDescription(String currentDescription, {bool general = false}) async {
     if (_isWorking) return;
     final descriptionController = TextEditingController(
       text: currentDescription,
@@ -401,7 +401,7 @@ class _VoucherDetailsDialogState extends State<_VoucherDetailsDialog> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('تصحيح بيان سند القبض'),
+        title: const Text('تصحيح بيان السند'),
         content: SizedBox(
           width: 480,
           child: Form(
@@ -474,11 +474,19 @@ class _VoucherDetailsDialogState extends State<_VoucherDetailsDialog> {
 
     setState(() => _isWorking = true);
     try {
-      await DatabaseHelper.instance.correctTenantReceiptVoucherDescription(
-        voucherId: widget.voucherId,
-        newDescription: descriptionController.text,
-        reason: reasonController.text,
-      );
+      if (general) {
+        await DatabaseHelper.instance.correctGeneralVoucherDescription(
+          voucherId: widget.voucherId,
+          newDescription: descriptionController.text,
+          reason: reasonController.text,
+        );
+      } else {
+        await DatabaseHelper.instance.correctTenantReceiptVoucherDescription(
+          voucherId: widget.voucherId,
+          newDescription: descriptionController.text,
+          reason: reasonController.text,
+        );
+      }
       await _loadDetails();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -794,6 +802,10 @@ class _VoucherDetailsDialogState extends State<_VoucherDetailsDialog> {
         voucher?['voucher_type'] == 'قبض مستأجر' &&
         !hasReceiptCorrection &&
         PermissionRuntime.allows('tenant_financial', AppPermissionAction.edit);
+    final canCorrectGeneralDescription =
+        const ['قبض عام', 'صرف عام'].contains(voucher?['voucher_type']) &&
+        _data?['owner_settlement'] == null &&
+        PermissionRuntime.allows('accounting', AppPermissionAction.edit);
     final canCorrectAmount =
         canCorrectDescription &&
         PermissionRuntime.allows('tenant_financial', AppPermissionAction.post);
@@ -851,12 +863,13 @@ class _VoucherDetailsDialogState extends State<_VoucherDetailsDialog> {
                       icon: const Icon(Icons.currency_exchange),
                       label: const Text('تصحيح المبلغ / القسط'),
                     ),
-                  if (canCorrectDescription)
+                  if (canCorrectDescription || canCorrectGeneralDescription)
                     OutlinedButton.icon(
                       onPressed: _isWorking
                           ? null
                           : () => _correctReceiptDescription(
                               voucher?['description']?.toString() ?? '',
+                              general: canCorrectGeneralDescription,
                             ),
                       icon: const Icon(Icons.edit_note),
                       label: const Text('تعديل البيان'),
