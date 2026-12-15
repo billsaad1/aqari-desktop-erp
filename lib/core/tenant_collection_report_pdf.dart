@@ -147,6 +147,14 @@ class TenantCollectionReportPdf {
               ],
             ),
           ),
+          pw.SizedBox(height: 8),
+          pw.Text('إجمالي القبض حسب طريقة الدفع (قبل الرد والتصحيح)', textDirection: pw.TextDirection.rtl),
+          pw.Row(children: [
+            _summaryCell('نقداً', report.grossCashMinor),
+            _summaryCell('حوالة بنكية', report.grossBankTransferMinor),
+            _summaryCell('شيك', report.grossCheckMinor),
+            _summaryCell('طريقة غير محددة', report.grossUnknownMethodMinor),
+          ]),
           if (report.rows.any((row) => row.isCorrectionReversal)) ...[
             pw.SizedBox(height: 6),
             pw.Container(
