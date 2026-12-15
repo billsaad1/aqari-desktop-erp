@@ -20,6 +20,9 @@ class PropertyUnitFinancialScreen extends StatefulWidget {
 class _PropertyUnitFinancialScreenState
     extends State<PropertyUnitFinancialScreen> {
   int? _propertyId;
+  DateTime? _from;
+  String? get _fromText => _from?.toIso8601String().substring(0, 10);
+  String _contracts = 'الكل';
   DateTime _through = DateUtils.dateOnly(DateTime.now());
   String get _cutoff => _through.toIso8601String().substring(0, 10);
   String _search = '';
@@ -34,6 +37,11 @@ class _PropertyUnitFinancialScreenState
 
   List<Map<String, dynamic>> get _visible {
     final rows = _rows.where((row) {
+      if (_contracts == 'الحالية' && row['contract_status'] != 'Active')
+        return false;
+      if (_contracts == 'السابقة' &&
+          (row['contract_id'] == null || row['contract_status'] == 'Active'))
+        return false;
       if (_overdueOnly && _minor(row, 'overdue_minor') == 0) return false;
       return _search.isEmpty ||
           _labels.keys.any(
@@ -67,6 +75,24 @@ class _PropertyUnitFinancialScreenState
     'payment_status': 'حالة السداد',
   };
 
+  Future<void> _period(String choice) async {
+    final generation = _generation;
+    DateTime? from;
+    if (choice == 'شهر') from = DateTime(_through.year, _through.month);
+    if (choice == 'سنة') from = DateTime(_through.year);
+    if (choice == 'مخصص') {
+      from = await showDatePicker(
+        context: context,
+        initialDate: _from ?? _through,
+        firstDate: DateTime(1900),
+        lastDate: _through,
+      );
+      if (from == null || !mounted || generation != _generation) return;
+    }
+    setState(() => _from = from);
+    if (_propertyId != null) await _load(_propertyId!);
+  }
+
   Future<void> _chooseDate() async {
     final generation = _generation;
     final date = await showDatePicker(
@@ -76,7 +102,10 @@ class _PropertyUnitFinancialScreenState
       lastDate: DateTime(2200),
     );
     if (!mounted || generation != _generation || date == null) return;
-    setState(() => _through = date);
+    setState(() {
+      _through = date;
+      if (_from?.isAfter(date) == true) _from = null;
+    });
     if (_propertyId != null) await _load(_propertyId!);
   }
 
@@ -156,6 +185,7 @@ class _PropertyUnitFinancialScreenState
       final rows = await DatabaseHelper.instance.getPropertyUnitFinancialRows(
         propertyId,
         throughDate: _cutoff,
+        fromDate: _fromText,
       );
       if (!mounted || generation != _generation) return;
       PermissionRuntime.require('reports', AppPermissionAction.view);
@@ -178,19 +208,22 @@ class _PropertyUnitFinancialScreenState
   String _money(int minor) => _format.format(minor / 100);
   static const _fields = <String, String>{
     'rent_minor': 'الإيجار',
-    'credit_minor': 'إشعارات دائنة',
+    'opening_minor': 'رصيد سابق',
+    'period_due_minor': 'صافي استحقاق الفترة',
+    'period_credit_minor': 'إشعارات الفترة',
     'obligation_minor': 'صافي الالتزام',
-    'refunded_minor': 'مردود',
-    'cash_minor': 'نقداً',
-    'bank_minor': 'حوالة',
-    'check_minor': 'شيك',
-    'unknown_minor': 'غير محدد',
-    'paid_minor': 'صافي المخصص',
+    'period_refunded_minor': 'مردود الفترة',
+    'period_cash_minor': 'نقداً',
+    'period_bank_minor': 'حوالة',
+    'period_check_minor': 'شيك',
+    'period_unknown_minor': 'غير محدد',
+    'period_paid_minor': 'صافي تحصيل الفترة',
+    'due_balance_minor': 'رصيد مستحق صافٍ',
     'overdue_minor': 'متأخر',
     'today_minor': 'مستحق بتاريخ الكشف',
     'future_minor': 'مستقبلي',
     'excess_minor': 'سداد زائد',
-    'balance_minor': 'صافي المتبقي',
+    'balance_minor': 'المتبقي شامل المستقبل',
   };
 
   bool _exporting = false;
@@ -199,11 +232,13 @@ class _PropertyUnitFinancialScreenState
     if (_exporting) return;
     final generation = _generation;
     final search = _search;
+    final contracts = _contracts;
     final overdueOnly = _overdueOnly;
     bool current() =>
         mounted &&
         generation == _generation &&
         search == _search &&
+        contracts == _contracts &&
         overdueOnly == _overdueOnly &&
         PermissionRuntime.allows('reports', AppPermissionAction.view) &&
         PermissionRuntime.allows('reports', AppPermissionAction.print);
@@ -222,7 +257,16 @@ class _PropertyUnitFinancialScreenState
           sheetName: 'الوحدات',
           fileName: 'كشف_الوحدات_${_propertyId}_$_cutoff',
           metadataRows: [
-            ['العقار', property['name'], 'القيود حتى', _cutoff],
+            [
+              'العقار',
+              property['name'],
+              'من',
+              _fromText ?? 'البداية',
+              'حتى',
+              _cutoff,
+              'العقود',
+              _contracts,
+            ],
             ['العملة', company?['default_currency'] ?? 'غير محددة'],
             [
               'جدول الأقساط الحالي',
@@ -274,6 +318,7 @@ class _PropertyUnitFinancialScreenState
       final rows = _visible;
       final cutoff = _cutoff;
       final filter = [
+        'من ${_fromText ?? 'البداية'} • العقود: $_contracts',
         if (_overdueOnly) 'المتأخرات فقط',
         if (_search.isNotEmpty) 'بحث: $_search',
       ].join(' — ');
@@ -380,6 +425,20 @@ class _PropertyUnitFinancialScreenState
                 ),
               ),
               const SizedBox(width: 8),
+              PopupMenuButton<String>(
+                enabled: !_loading,
+                onSelected: _period,
+                itemBuilder: (_) => [
+                  for (final item in ['تراكمي', 'شهر', 'سنة', 'مخصص'])
+                    PopupMenuItem(value: item, child: Text(item)),
+                ],
+                child: Padding(
+                  padding: const EdgeInsets.all(8),
+                  child: Text(
+                    _fromText == null ? 'تراكمي ▾' : 'من $_fromText ▾',
+                  ),
+                ),
+              ),
               OutlinedButton.icon(
                 onPressed: _loading ? null : _chooseDate,
                 icon: const Icon(Icons.date_range),
@@ -415,6 +474,14 @@ class _PropertyUnitFinancialScreenState
                       setState(() => _search = value.trim().toLowerCase()),
                 ),
               ),
+              DropdownButton<String>(
+                value: _contracts,
+                items: [
+                  for (final item in ['الكل', 'الحالية', 'السابقة'])
+                    DropdownMenuItem(value: item, child: Text('العقود: $item')),
+                ],
+                onChanged: (v) => setState(() => _contracts = v!),
+              ),
               FilterChip(
                 label: const Text('المتأخرات فقط'),
                 selected: _overdueOnly,
@@ -423,7 +490,7 @@ class _PropertyUnitFinancialScreenState
             ],
           ),
           const Text(
-            'التاريخ يحدد القيود المرحلة حسب جدول الأقساط الحالي. كشف تراكمي للعقود الحالية والسابقة والأقساط المجدولة غير الملغاة، بما فيها غير المستحقة. التحصيل حسب التخصيص الموثق وطريقة القبض الأصلية بعد الرد والعكس، وليس كشف حركة الصندوق الفعلية. المدفوعات القديمة غير المخصصة تحتاج مطابقة مستقلة.',
+            'التاريخ يحدد القيود المرحلة حسب جدول الأقساط الحالي. الرصيد السابق يساوي الاستحقاقات السابقة ناقص التحصيل المخصص بما فيه الدفعات المقدمة. طرق الدفع تخص الفترة المختارة. التحصيل حسب التخصيص الموثق وطريقة القبض الأصلية بعد الرد والعكس، وليس كشف حركة الصندوق الفعلية. المدفوعات القديمة غير المخصصة تحتاج مطابقة مستقلة.',
           ),
           if (_loading) const LinearProgressIndicator(),
           if (_error != null)

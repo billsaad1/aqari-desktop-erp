@@ -391,6 +391,24 @@ void main() {
         property,
         throughDate: '2026-05-01',
       );
+      final period = (await helper.getPropertyUnitFinancialRows(
+        property,
+        fromDate: '2026-05-01',
+        throughDate: '2026-05-31',
+      )).single;
+      expect(period['opening_minor'], 10000);
+      expect(period['period_due_minor'], 0);
+      expect(period['period_paid_minor'], -2500);
+      expect(period['period_unknown_minor'], -2500);
+      expect(period['due_balance_minor'], 12500);
+      await expectLater(
+        helper.getPropertyUnitFinancialRows(
+          property,
+          fromDate: '2026-05-02',
+          throughDate: '2026-05-01',
+        ),
+        throwsArgumentError,
+      );
       expect(before.single['paid_minor'], 10000);
       expect(after.single['paid_minor'], 7500);
       expect(after.single['overdue_minor'], 12500);
