@@ -29,7 +29,7 @@ class TenantCollectionReportPdf {
                 ? row.isVerifiedRefund
                       ? 'استرداد نقدي مرتبط'
                       : 'استرداد نقدي للمراجعة'
-                : 'قبض نقدي',
+                : row.receiptLabel,
             PrintUtils.formatPdfAmount(row.amountMinor / 100),
             row.sourceReceiptVoucherIds.isEmpty
                 ? '—'
@@ -125,7 +125,7 @@ class TenantCollectionReportPdf {
             child: pw.Row(
               children: [
                 _summaryCell(
-                  'إجمالي القبوضات النقدية المرحلة',
+                  'إجمالي سندات القبض المرحلة',
                   report.grossReceiptsMinor,
                 ),
                 _summaryCell(
@@ -133,8 +133,8 @@ class TenantCollectionReportPdf {
                   report.linkedRefundsMinor,
                 ),
                 _summaryCell(
-                  'صافي التحصيل النقدي المؤكد',
-                  report.grossReceiptsMinor - report.linkedRefundsMinor,
+                  'صافي التحصيل بعد الرد والعكس الموثقين',
+                  report.netCollectedMinor,
                 ),
                 _summaryCell(
                   'قبوض بلا تخصيص مثبت',
@@ -201,7 +201,7 @@ class TenantCollectionReportPdf {
           ],
           pw.SizedBox(height: 6),
           pw.Text(
-            'يقارن التقرير التخصيصات التفصيلية بالسجلات التاريخية للفواتير والأقساط. لا يُخصم الاسترداد النقدي إلا إذا طابق سند الرد والمصدر المرحّل للمستأجر نفسه وبقي ضمن سقف المبلغ الأصلي بعد احتساب جميع الردود. عكس تصحيح القبض حركة محاسبية غير نقدية، وتُعرض منفصلة عن القبوضات والاستردادات وصافي التحصيل النقدي.',
+            'يقارن التقرير التخصيصات التفصيلية بالسجلات التاريخية للفواتير والأقساط. لا يُخصم الاسترداد النقدي إلا إذا طابق سند الرد والمصدر المرحّل للمستأجر نفسه وبقي ضمن سقف المبلغ الأصلي بعد احتساب جميع الردود. عكس تصحيح القبض حركة محاسبية غير نقدية، ويُخصم العكس الموثق من صافي التحصيل دون اعتباره صرفاً نقدياً.',
             textDirection: pw.TextDirection.rtl,
             style: const pw.TextStyle(fontSize: 8, color: PdfColors.grey700),
           ),

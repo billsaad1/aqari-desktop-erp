@@ -148,9 +148,14 @@ class _AccountStatementScreenState extends State<AccountStatementScreen> {
             child: Text('لا تملك صلاحية عرض التقارير والاستعلامات.'),
           );
         }
-        final detailAccounts = accProv.detailAccounts.where((account) =>
-          !_liquidityOnly || (account['account_type'] == 'Asset' &&
-          (account['code']?.toString() ?? '').startsWith('11'))).toList();
+        final detailAccounts = accProv.detailAccounts
+            .where(
+              (account) =>
+                  !_liquidityOnly ||
+                  (account['account_type'] == 'Asset' &&
+                      (account['code']?.toString() ?? '').startsWith('11')),
+            )
+            .toList();
         final selectedAccountExists = detailAccounts.any(
           (account) => (account['id'] as num?)?.toInt() == _selectedAccountId,
         );
@@ -182,11 +187,16 @@ class _AccountStatementScreenState extends State<AccountStatementScreen> {
               ),
               SwitchListTile(
                 title: const Text('كشف الصناديق والبنوك فقط'),
-                subtitle: const Text('اختر حساب النقدية أو البنك لعرض المقبوضات والمصروفات والرصيد الفعلي من الأستاذ'),
+                subtitle: const Text(
+                  'اختر حساب النقدية أو البنك لعرض المقبوضات والمصروفات والرصيد الفعلي من الأستاذ',
+                ),
                 value: _liquidityOnly,
                 onChanged: (value) {
                   reportsProv.clearAccountStatement();
-                  setState(() { _liquidityOnly = value; _selectedAccountId = null; });
+                  setState(() {
+                    _liquidityOnly = value;
+                    _selectedAccountId = null;
+                  });
                 },
               ),
               const SizedBox(height: 20),
@@ -314,7 +324,11 @@ class _AccountStatementScreenState extends State<AccountStatementScreen> {
                   ),
                 )
               else
-                Expanded(child: _buildReportTable(visibleReport)),
+                Expanded(
+                  child: SingleChildScrollView(
+                    child: _buildReportTable(visibleReport),
+                  ),
+                ),
             ],
           ),
         );
@@ -327,6 +341,8 @@ class _AccountStatementScreenState extends State<AccountStatementScreen> {
       ('الرصيد الافتتاحي', report.openingBalance),
       (_liquidityOnly ? 'إجمالي الوارد' : 'إجمالي المدين', report.totalDebit),
       (_liquidityOnly ? 'إجمالي الصادر' : 'إجمالي الدائن', report.totalCredit),
+      if (_liquidityOnly)
+        ('صافي الحركة', report.totalDebit - report.totalCredit),
       ('الرصيد الختامي', report.closingBalance),
     ];
     return Column(
@@ -371,53 +387,49 @@ class _AccountStatementScreenState extends State<AccountStatementScreen> {
               .toList(growable: false),
         ),
         const SizedBox(height: 12),
-        Expanded(
-          child: SingleChildScrollView(
-            child: ErpDataTable(
-              columns: const [
-                DataColumn(label: Text('التاريخ')),
-                DataColumn(label: Text('رقم القيد')),
-                DataColumn(label: Text('البيان')),
-                DataColumn(label: Text('مدين')),
-                DataColumn(label: Text('دائن')),
-                DataColumn(label: Text('الرصيد الجاري')),
-              ],
-              rows: [
-                DataRow(
-                  cells: [
-                    const DataCell(Text('')),
-                    const DataCell(Text('')),
-                    const DataCell(Text('الرصيد الافتتاحي')),
-                    const DataCell(Text('')),
-                    const DataCell(Text('')),
-                    DataCell(Text(report.openingBalance.toStringAsFixed(2))),
-                  ],
-                ),
-                ...report.lines.map(
-                  (line) => DataRow(
-                    cells: [
-                      DataCell(Text(line.date)),
-                      DataCell(Text(line.journalEntryId.toString())),
-                      DataCell(Text(line.description)),
-                      DataCell(Text(line.debit.toStringAsFixed(2))),
-                      DataCell(Text(line.credit.toStringAsFixed(2))),
-                      DataCell(Text(line.runningBalance.toStringAsFixed(2))),
-                    ],
-                  ),
-                ),
-                DataRow(
-                  cells: [
-                    const DataCell(Text('')),
-                    const DataCell(Text('')),
-                    const DataCell(Text('إجمالي الفترة')),
-                    DataCell(Text(report.totalDebit.toStringAsFixed(2))),
-                    DataCell(Text(report.totalCredit.toStringAsFixed(2))),
-                    DataCell(Text(report.closingBalance.toStringAsFixed(2))),
-                  ],
-                ),
+        ErpDataTable(
+          columns: const [
+            DataColumn(label: Text('التاريخ')),
+            DataColumn(label: Text('رقم القيد')),
+            DataColumn(label: Text('البيان')),
+            DataColumn(label: Text('مدين')),
+            DataColumn(label: Text('دائن')),
+            DataColumn(label: Text('الرصيد الجاري')),
+          ],
+          rows: [
+            DataRow(
+              cells: [
+                const DataCell(Text('')),
+                const DataCell(Text('')),
+                const DataCell(Text('الرصيد الافتتاحي')),
+                const DataCell(Text('')),
+                const DataCell(Text('')),
+                DataCell(Text(report.openingBalance.toStringAsFixed(2))),
               ],
             ),
-          ),
+            ...report.lines.map(
+              (line) => DataRow(
+                cells: [
+                  DataCell(Text(line.date)),
+                  DataCell(Text(line.journalEntryId.toString())),
+                  DataCell(Text(line.description)),
+                  DataCell(Text(line.debit.toStringAsFixed(2))),
+                  DataCell(Text(line.credit.toStringAsFixed(2))),
+                  DataCell(Text(line.runningBalance.toStringAsFixed(2))),
+                ],
+              ),
+            ),
+            DataRow(
+              cells: [
+                const DataCell(Text('')),
+                const DataCell(Text('')),
+                const DataCell(Text('إجمالي الفترة')),
+                DataCell(Text(report.totalDebit.toStringAsFixed(2))),
+                DataCell(Text(report.totalCredit.toStringAsFixed(2))),
+                DataCell(Text(report.closingBalance.toStringAsFixed(2))),
+              ],
+            ),
+          ],
         ),
         if (!report.hasActivity)
           const Padding(

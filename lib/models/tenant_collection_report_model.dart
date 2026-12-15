@@ -1,3 +1,5 @@
+import 'tenant_receipt_payment_method.dart';
+
 class TenantCollectionReportRow {
   const TenantCollectionReportRow({
     required this.voucherId,
@@ -18,6 +20,7 @@ class TenantCollectionReportRow {
     this.correctionReason,
     this.paymentMethod,
     this.paymentBankName,
+    this.paymentReference,
   });
 
   final int voucherId;
@@ -32,6 +35,15 @@ class TenantCollectionReportRow {
   final String? correctionReason;
   final String? paymentMethod;
   final String? paymentBankName;
+  final String? paymentReference;
+
+  String get receiptLabel =>
+      TenantReceiptPaymentMethod.displayLabel(
+        method: paymentMethod,
+        bankName: paymentBankName,
+        reference: paymentReference,
+      ) ??
+      'قبض غير مصنف';
 
   /// Receipts are positive; refunds and correction reversals are negative.
   final int amountMinor;
@@ -61,15 +73,23 @@ class TenantCollectionReport {
 
   /// Gross posted receipts only; excludes refunds and accounting reversals.
   int grossReceiptsByMethodMinor(String method) => rows
-      .where((row) => !row.isRefund && !row.isCorrectionReversal &&
-          row.amountMinor > 0 && row.paymentMethod == method)
+      .where(
+        (row) =>
+            !row.isRefund &&
+            !row.isCorrectionReversal &&
+            row.amountMinor > 0 &&
+            row.paymentMethod == method,
+      )
       .fold(0, (sum, row) => sum + row.amountMinor);
 
   int get grossCashMinor => grossReceiptsByMethodMinor('cash');
   int get grossBankTransferMinor => grossReceiptsByMethodMinor('bank_transfer');
   int get grossCheckMinor => grossReceiptsByMethodMinor('check');
   int get grossUnknownMethodMinor =>
-      grossReceiptsMinor - grossCashMinor - grossBankTransferMinor - grossCheckMinor;
+      grossReceiptsMinor -
+      grossCashMinor -
+      grossBankTransferMinor -
+      grossCheckMinor;
 
   int get grossReceiptsMinor => rows
       .where((row) => !row.isRefund && row.amountMinor > 0)

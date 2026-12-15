@@ -336,8 +336,11 @@ class _VoucherDetailsDialogState extends State<_VoucherDetailsDialog> {
         ),
       );
       final voucherType = voucher['voucher_type']?.toString() ?? '';
-      final isGeneralVoucher = voucherType.contains('عام');
-      final partyName = voucher['party_name']?.toString().trim() ?? '';
+      final storedParty = voucher['stored_party_name']?.toString().trim() ?? '';
+      // Older general vouchers copied the description into the party field.
+      final partyName = voucherType.contains('عام')
+          ? (storedParty == voucher['description']?.toString().trim() ? '' : storedParty)
+          : voucher['party_name']?.toString().trim() ?? '';
       final currentTenantName =
           voucher['current_tenant_name']?.toString().trim() ?? '';
       final isTenantReceipt = voucherType == 'قبض مستأجر';
@@ -357,7 +360,7 @@ class _VoucherDetailsDialogState extends State<_VoucherDetailsDialog> {
         date: voucher['voucher_date'].toString(),
         targetName: isTenantReceipt
             ? (receiptTenantName.isEmpty ? null : receiptTenantName)
-            : isGeneralVoucher || partyName.isEmpty
+            : partyName.isEmpty
             ? null
             : partyName,
         amount: (voucher['amount'] as num).toDouble(),

@@ -20,6 +20,7 @@ class _GeneralVoucherScreenState extends State<GeneralVoucherScreen> {
     text: DateFormat('yyyy-MM-dd').format(DateTime.now()),
   );
   final _amountController = TextEditingController();
+  final _partyController = TextEditingController();
   final _descController = TextEditingController();
   final _periodFromController = TextEditingController();
   final _periodToController = TextEditingController();
@@ -60,6 +61,7 @@ class _GeneralVoucherScreenState extends State<GeneralVoucherScreen> {
   void dispose() {
     _dateController.dispose();
     _amountController.dispose();
+    _partyController.dispose();
     _descController.dispose();
     _periodFromController.dispose();
     _periodToController.dispose();
@@ -174,7 +176,7 @@ class _GeneralVoucherScreenState extends State<GeneralVoucherScreen> {
       'voucher_type': widget.voucherType,
       'voucher_date': _dateController.text,
       'amount': amount,
-      'party_name': _descController.text.trim(),
+      'party_name': _partyController.text.trim(),
       'description': _descController.text.trim(),
       'period_from_date': _periodFromController.text.trim().isEmpty
           ? null
@@ -224,7 +226,7 @@ class _GeneralVoucherScreenState extends State<GeneralVoucherScreen> {
             : 'سند صرف عام',
         voucherNo: voucherId,
         date: _dateController.text,
-        targetName: null,
+        targetName: _partyController.text.trim(),
         amount: amount,
         paymentMethod: null,
         accountName: '${cashAccount['name']}',
@@ -267,6 +269,7 @@ class _GeneralVoucherScreenState extends State<GeneralVoucherScreen> {
       setState(() {
         _cashAccountId = null;
         _amountController.clear();
+        _partyController.clear();
         _descController.clear();
         _periodFromController.clear();
         _periodToController.clear();
@@ -564,6 +567,16 @@ class _GeneralVoucherScreenState extends State<GeneralVoucherScreen> {
                           ),
                         );
                       }),
+                      const SizedBox(height: 12),
+                      TextFormField(
+                        controller: _partyController,
+                        maxLength: 150,
+                        decoration: InputDecoration(
+                          labelText: widget.voucherType == 'قبض عام'
+                              ? 'اسم الدافع (اختياري)'
+                              : 'اسم المستفيد (اختياري)',
+                        ),
+                      ),
                       const SizedBox(height: 12),
                       TextFormField(
                         controller: _descController,
