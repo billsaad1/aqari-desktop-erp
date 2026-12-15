@@ -669,7 +669,7 @@ class PrintUtils {
     final pdf = pw.Document();
     final theme = await loadArabicTheme();
     final currencyLabel = currencyInArabic(companyInfo?['default_currency']);
-    final isCorrectionReversal = voucherType.trim().endsWith('عكس قبض مستأجر');
+    final isCorrectionReversal = voucherType.trim().replaceFirst(RegExp(r'^سند\s+'), '').startsWith('عكس ');
     final payerLine = receiptPayerLine(voucherType, targetName ?? '');
     final isReceipt = payerLine != null;
     final hasParty = targetName != null && targetName.trim().isNotEmpty;
@@ -822,7 +822,7 @@ class PrintUtils {
                           ),
                         )
                       : buildLabelValue(
-                          isCorrectionReversal ? 'المستأجر' : 'اسم المستفيد',
+                          isCorrectionReversal ? 'الطرف' : 'اسم المستفيد',
                           targetName.trim(),
                           labelWidth: 100,
                           fontSize: 10.5,

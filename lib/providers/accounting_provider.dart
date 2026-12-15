@@ -114,14 +114,18 @@ class AccountingProvider with ChangeNotifier {
     Map<String, dynamic> voucher,
     int cashAccountId,
     List<Map<String, dynamic>> counterpartLines,
-    String voucherType,
-  ) async {
+    String voucherType, {
+    int? correctSource,
+    String? correctionReason,
+  }) async {
     final voucherId = await DatabaseHelper.instance
         .insertGeneralVoucherWithLines(
           voucher,
           cashAccountId,
           counterpartLines,
           voucherType,
+          correctSource: correctSource,
+          correctionReason: correctionReason,
         );
     await loadAccounts();
     return voucherId;

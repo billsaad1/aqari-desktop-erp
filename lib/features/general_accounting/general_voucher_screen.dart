@@ -8,13 +8,20 @@ import '../../core/permission_policy.dart';
 
 class GeneralVoucherScreen extends StatefulWidget {
   final String voucherType; // 'قبض عام' or 'صرف عام'
-  const GeneralVoucherScreen({super.key, required this.voucherType});
+  final Map<String, dynamic>? source;
+  const GeneralVoucherScreen({
+    super.key,
+    required this.voucherType,
+    this.source,
+  });
 
   @override
   State<GeneralVoucherScreen> createState() => _GeneralVoucherScreenState();
 }
 
 class _GeneralVoucherScreenState extends State<GeneralVoucherScreen> {
+  final reason = TextEditingController();
+  final revision = PermissionRuntime.authorizationRevision.value;
   final _formKey = GlobalKey<FormState>();
   final _dateController = TextEditingController(
     text: DateFormat('yyyy-MM-dd').format(DateTime.now()),
@@ -28,6 +35,7 @@ class _GeneralVoucherScreenState extends State<GeneralVoucherScreen> {
   int? _cashAccountId;
   final List<_GeneralVoucherLine> _lines = [_GeneralVoucherLine()];
   bool _isProcessing = false;
+  bool _loadingSource = true;
 
   double get _totalAmount => _lines.fold<double>(
     0,
@@ -51,14 +59,42 @@ class _GeneralVoucherScreenState extends State<GeneralVoucherScreen> {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      Provider.of<AccountingProvider>(context, listen: false).loadAccounts();
-      Provider.of<AccountingProvider>(context, listen: false).loadCostCenters();
+    final source = widget.source;
+    if (source != null) {
+      final v = source['voucher'] as Map;
+      _partyController.text = v['stored_party_name']?.toString() ?? '';
+      _descController.text = v['description']?.toString() ?? '';
+      _periodFromController.text = v['period_from_date']?.toString() ?? '';
+      _periodToController.text = v['period_to_date']?.toString() ?? '';
+      final lines = source['journal_lines'] as List;
+      _cashAccountId = lines.first['account_id'] as int;
+      _lines.removeLast().dispose();
+      for (final row in lines.skip(1)) {
+        final line = _GeneralVoucherLine();
+        line.accountId = row['account_id'] as int;
+        line.costCenterId = row['cost_center_id'] as int?;
+        line.amountController.text =
+            ((row['debit'] as num) + (row['credit'] as num)).toStringAsFixed(2);
+        line.descriptionController.text =
+            row['line_description']?.toString() ?? '';
+        _lines.add(line);
+      }
+      _syncAmount();
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      final provider = context.read<AccountingProvider>();
+      try {
+        await Future.wait([provider.loadAccounts(),provider.loadCostCenters()]);
+      } finally {
+        if(mounted)setState(()=>_loadingSource=false);
+      }
     });
   }
 
   @override
   void dispose() {
+    reason.dispose();
     _dateController.dispose();
     _amountController.dispose();
     _partyController.dispose();
@@ -124,6 +160,13 @@ class _GeneralVoucherScreenState extends State<GeneralVoucherScreen> {
 
   Future<void> _saveVoucher({required bool saveAsPdf}) async {
     if (_isProcessing) return;
+    if (widget.source != null &&
+        revision != PermissionRuntime.authorizationRevision.value) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('تغيرت الجلسة، أعد فتح السند')),
+      );
+      return;
+    }
     if (!_formKey.currentState!.validate() || _cashAccountId == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('اختر حساب الصندوق/البنك وأكمل البيانات')),
@@ -202,6 +245,8 @@ class _GeneralVoucherScreenState extends State<GeneralVoucherScreen> {
         _cashAccountId!,
         counterpartLines,
         widget.voucherType,
+        correctSource: widget.source?['voucher']['id'] as int?,
+        correctionReason: reason.text,
       );
     } catch (e) {
       if (mounted) {
@@ -262,6 +307,10 @@ class _GeneralVoucherScreenState extends State<GeneralVoucherScreen> {
     }
 
     if (mounted) {
+      if (widget.source != null) {
+        Navigator.pop(context, voucherId);
+        return;
+      }
       for (final line in _lines) {
         line.dispose();
       }
@@ -288,9 +337,15 @@ class _GeneralVoucherScreenState extends State<GeneralVoucherScreen> {
 
     return Consumer<AccountingProvider>(
       builder: (context, provider, child) {
-        if (provider.isLoading)
+        if (provider.isLoading || _loadingSource)
           return const Center(child: CircularProgressIndicator());
 
+        if(widget.source!=null && (revision!=PermissionRuntime.authorizationRevision.value ||
+          !provider.detailAccounts.any((a)=>a['id']==_cashAccountId) ||
+          _lines.any((l)=>(l.accountId!=null&&!provider.detailAccounts.any((a)=>a['id']==l.accountId)) ||
+             (l.costCenterId!=null&&!provider.costCenters.any((c)=>c['id']==l.costCenterId))))) {
+          return const Center(child:Text('تغيرت الصلاحيات أو تعذر تحميل حسابات السند ومراكز التكلفة. أعد فتح السند.'));
+        }
         return Padding(
           padding: const EdgeInsets.all(24.0),
           child: Center(
@@ -310,6 +365,21 @@ class _GeneralVoucherScreenState extends State<GeneralVoucherScreen> {
                           color: primaryColor,
                         ),
                       ),
+                      if (widget.source != null) ...[
+                        Text(
+                          "سيُعكس السند رقم ${widget.source!['voucher']['id']} ويُرحّل البديل في تاريخ التصحيح المحدد. لن تُحذف البنود الأصلية.",
+                        ),
+                        TextFormField(
+                          controller: reason,
+                          maxLength: 500,
+                          decoration: const InputDecoration(
+                            labelText: 'سبب العكس والاستبدال',
+                          ),
+                          validator: (v) => v == null || v.trim().isEmpty
+                              ? 'أدخل سبب التصحيح'
+                              : null,
+                        ),
+                      ],
                       if (!isReceipt) ...[
                         const SizedBox(height: 10),
                         const Text(
@@ -608,10 +678,12 @@ class _GeneralVoucherScreenState extends State<GeneralVoucherScreen> {
                                 backgroundColor: primaryColor,
                               ),
                               label: Text(
-                                PermissionRuntime.allows(
-                                      'accounting',
-                                      AppPermissionAction.print,
-                                    )
+                                widget.source != null
+                                    ? 'عكس وترحيل البديل'
+                                    : PermissionRuntime.allows(
+                                        'accounting',
+                                        AppPermissionAction.print,
+                                      )
                                     ? 'حفظ وترحيل وطباعة'
                                     : 'حفظ وترحيل ومعاينة',
                               ),

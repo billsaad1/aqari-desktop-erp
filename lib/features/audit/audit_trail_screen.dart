@@ -40,6 +40,7 @@ class AuditTrailScreen extends StatefulWidget {
     'DOCUMENT_ARCHIVED': 'أرشفة مستند',
     'TREASURY_EVENT_CREATED': 'تسجيل عملية خزينة',
     'TREASURY_EVENT_APPROVED': 'اعتماد مطابقة أو جرد',
+    'GENERAL_VOUCHER_CORRECTED': 'عكس واستبدال سند عام',
     'GENERAL_VOUCHER_DESCRIPTION_CORRECTED': 'تصحيح بيان سند عام',
     'TENANT_RECEIPT_DESCRIPTION_CORRECTED': 'تصحيح بيان سند قبض مستأجر',
     'TENANT_RECEIPT_CORRECTED': 'عكس واستبدال سند قبض مستأجر',

@@ -152,6 +152,7 @@ extension PropertyOperations on DatabaseHelper {
             JOIN properties p ON p.id=?
             WHERE v.id=? AND v.voucher_type='صرف عام' AND j.is_posted=1
               AND CAST(ROUND(v.amount*100) AS INTEGER)=?
+              AND NOT EXISTS(SELECT 1 FROM general_corrections g WHERE g.source=v.id)
               AND NOT EXISTS(SELECT 1 FROM owner_settlements os WHERE os.voucher_id=v.id)
               AND a.account_type='Expense' AND l.debit>0 AND l.cost_center_id=p.cost_center_id
               AND p.cost_center_id IS NOT NULL

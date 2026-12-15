@@ -1,3 +1,4 @@
+import '../general_accounting/general_voucher_screen.dart';
 import 'package:flutter/material.dart';
 import '../../core/erp_data_table.dart';
 import 'package:intl/intl.dart';
@@ -20,6 +21,9 @@ class _VoucherHistoryScreenState extends State<VoucherHistoryScreen> {
     'الكل',
     'قبض عام',
     'صرف عام',
+    'عكس قبض عام',
+    'عكس صرف عام',
+    'رد مستأجر',
     'قبض مستأجر',
     'عكس قبض مستأجر',
     'صرف مستأجر',
@@ -213,8 +217,9 @@ class _VoucherHistoryScreenState extends State<VoucherHistoryScreen> {
                     separatorBuilder: (_, _) => const SizedBox(height: 4),
                     itemBuilder: (context, index) {
                       final voucher = vouchers[index];
-                      final isCorrectionReversal =
-                          voucher['voucher_type'] == 'عكس قبض مستأجر';
+                      final isCorrectionReversal = voucher['voucher_type']
+                          .toString()
+                          .startsWith('عكس ');
                       final isReceipt =
                           !isCorrectionReversal &&
                           (voucher['voucher_type'] as String).contains('قبض');
@@ -912,6 +917,9 @@ class _VoucherDetailsDialogState extends State<_VoucherDetailsDialog> {
     final canCorrectGeneralDescription =
         const ['قبض عام', 'صرف عام'].contains(voucher?['voucher_type']) &&
         _data?['owner_settlement'] == null &&
+        !((_data?['general_corrections'] as List?) ?? []).any(
+          (link) => link['source'] == widget.voucherId,
+        ) &&
         PermissionRuntime.allows('accounting', AppPermissionAction.edit);
     final canCorrectAmount =
         canCorrectDescription &&
@@ -962,6 +970,38 @@ class _VoucherDetailsDialogState extends State<_VoucherDetailsDialog> {
                 spacing: 8,
                 runSpacing: 8,
                 children: [
+                  if (canCorrectGeneralDescription &&
+                      PermissionRuntime.allows(
+                        'accounting',
+                        AppPermissionAction.post,
+                      ) &&
+                      (_data!['journal_lines'] as List).length >= 2)
+                    OutlinedButton.icon(
+                      icon: const Icon(Icons.currency_exchange),
+                      label: const Text('عكس وإصدار بديل'),
+                      onPressed: _isWorking
+                          ? null
+                          : () async {
+                              final result = await Navigator.of(context)
+                                  .push<int>(
+                                    MaterialPageRoute(
+                                      builder: (_) => Scaffold(
+                                        appBar: AppBar(
+                                          title: const Text('تصحيح سند مرحّل'),
+                                        ),
+                                        body: GeneralVoucherScreen(
+                                          voucherType:
+                                              voucher!['voucher_type']
+                                                  as String,
+                                          source: _data,
+                                        ),
+                                      ),
+                                    ),
+                                  );
+                              if (mounted && result != null)
+                                await _loadDetails();
+                            },
+                    ),
                   if (canCorrectAmount)
                     OutlinedButton.icon(
                       onPressed: _isWorking
@@ -1071,6 +1111,15 @@ class _VoucherDetailsDialogState extends State<_VoucherDetailsDialog> {
     final paymentReference = voucher['payment_reference']?.toString().trim();
     final paymentBankName = voucher['payment_bank_name']?.toString().trim();
     final detailTiles = <Widget>[
+      for (final link in (_data!['general_corrections'] as List?) ?? [])
+        _detailTile(
+          link['source'] == widget.voucherId
+              ? 'مصحح'
+              : link['reversal'] == widget.voucherId
+              ? 'عكس محاسبي'
+              : 'بديل',
+          "الأصل ${link['source']} • العكس ${link['reversal']} • البديل ${link['replacement']} • ${link['reason']}",
+        ),
       _detailTile('نوع السند', 'سند ${voucher['voucher_type']}'),
       _detailTile('التاريخ', voucher['voucher_date'].toString()),
       _detailTile('الطرف / المستأجر', voucher['party_name']?.toString() ?? '—'),

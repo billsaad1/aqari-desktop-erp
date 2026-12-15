@@ -361,7 +361,7 @@ void main() {
       await db.execute('PRAGMA user_version = 36');
       await helper.close();
       final upgraded = await helper.database;
-      expect((await upgraded.rawQuery('PRAGMA user_version')).single.values.single, 39);
+      expect((await upgraded.rawQuery('PRAGMA user_version')).single.values.single, 40);
       expect(
         (await upgraded.query(
           'units',
@@ -390,7 +390,7 @@ void main() {
     final columns = await db.rawQuery('PRAGMA table_info(vouchers)');
     final names = columns.map((column) => column['name']).toSet();
 
-    expect(DatabaseHelper.schemaVersion, 39);
+    expect(DatabaseHelper.schemaVersion, 40);
     expect(names, containsAll(['payment_method', 'payment_reference', 'payment_bank_name']));
   });
 }

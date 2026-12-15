@@ -41,6 +41,7 @@ import 'tenant_receipt_correction_schema.dart';
 import '../models/tenant_receipt_payment_method.dart';
 
 part 'treasury.dart';
+part 'general_correction.dart';
 part 'property_operations.dart';
 part 'unit_financial_statement.dart';
 
@@ -48,7 +49,7 @@ class DatabaseHelper {
   static final DatabaseHelper instance = DatabaseHelper._init();
   static Database? _database;
   static Future<Database>? _databaseOpening;
-  static const int _schemaVersion = 39;
+  static const int _schemaVersion = 40;
   static const int _maxFailedLoginAttempts = 5;
   static const Duration _loginLockoutDuration = Duration(minutes: 15);
   @visibleForTesting
@@ -487,6 +488,7 @@ class DatabaseHelper {
       throw StateError('إصدار مخطط قاعدة البيانات غير متوقع: $version');
     }
     const requiredColumns = <String, List<String>>{
+      'general_corrections':['source','reversal','replacement','actor','reason','created_at'],
       'archived_documents':['id','content','digest','title','format','category','created_by','created_at'],
       'maintenance_jobs':['id','property_id','unit_id','tenant_id','status','estimated_minor','actual_minor','expense_voucher_id','created_by','approved_by','closed_by'],
       'treasury_events':['id','kind','account_id','reference','event_date','amount_minor','book_minor','journal_id','matched_line_id','created_by','approved_by'],
@@ -1797,6 +1799,7 @@ class DatabaseHelper {
       await _ensureColumn(db, 'vouchers', 'payment_reference', 'TEXT');
       await _ensureColumn(db, 'vouchers', 'payment_bank_name', 'TEXT');
     }
+    if (oldVersion < 40) await _installGeneralCorrections(db);
     if (oldVersion < 39) await _installOperations(db);
     if (oldVersion < 38) await _installTreasury(db);
     if (oldVersion < 37) {
@@ -3037,6 +3040,7 @@ class DatabaseHelper {
       )
     ''');
 
+    await _installGeneralCorrections(db);
     await _installOperations(db);
     await _installTreasury(db);
     await _createRefundSchema(db);
@@ -4541,8 +4545,11 @@ class DatabaseHelper {
     Map<String, dynamic> voucher,
     int cashAccountId,
     List<Map<String, dynamic>> counterpartLines,
-    String voucherType,
+    String voucherType, {int? correctSource, String? correctionReason}
   ) async {
+    voucher=Map.of(voucher);
+    final revision=PermissionRuntime.authorizationRevision.value;
+    if(correctSource!=null && (voucher['tenant_id']!=null||voucher['id']!=null)) throw ArgumentError('بيانات السند البديل غير صالحة');
     PermissionRuntime.require('accounting', AppPermissionAction.post);
     if (voucherType != 'قبض عام' && voucherType != 'صرف عام') {
       throw ArgumentError('نوع السند غير معروف');
@@ -4653,6 +4660,7 @@ class DatabaseHelper {
       }
       final amount = (voucher['amount'] as num).toDouble();
       final date = voucher['voucher_date'];
+      final reversal=correctSource==null?null:await _reverseGeneral(txn,correctSource,voucherType,date as String,correctionReason?.trim()??'');
       final description =
           (voucher['description'] as String?)?.trim().isNotEmpty == true
           ? (voucher['description'] as String).trim()
@@ -4720,6 +4728,14 @@ class DatabaseHelper {
           'line_count': validatedLines.length,
         },
       );
+      if(correctSource!=null){
+        final actor=await _verifiedAuditUserId(txn);
+        if(actor==null)throw StateError('تعذر تحديد مستخدم التصحيح');
+        final link={'source':correctSource,'reversal':reversal,'replacement':voucherId,'reason':correctionReason!.trim(),'actor':actor};
+        await txn.insert('general_corrections',link);
+        await _recordAuditTx(txn,action:'GENERAL_VOUCHER_CORRECTED',entityType:'voucher',entityId:correctSource,amountMinor:InternalTax.toMinorUnits(amount),details:link);
+      }
+      if(revision!=PermissionRuntime.authorizationRevision.value)throw StateError('تغيرت جلسة المستخدم');
       return voucherId;
     });
   }
@@ -9154,6 +9170,7 @@ class DatabaseHelper {
         WHERE v.id = ? AND v.voucher_type IN ('قبض عام', 'صرف عام')
         AND j.is_posted = 1
         AND NOT EXISTS (SELECT 1 FROM owner_settlements os WHERE os.voucher_id = v.id)
+        AND NOT EXISTS (SELECT 1 FROM general_corrections g WHERE g.source = v.id)
       """, [voucherId]);
       if (rows.length != 1) throw StateError('السند غير مؤهل للتعديل العام');
       final row = rows.single;
@@ -10055,6 +10072,7 @@ class DatabaseHelper {
       'installments': installments,
       'invoices': invoices,
       'refunds': refunds,
+      'general_corrections': await db.query('general_corrections',where:'source=? OR reversal=? OR replacement=?',whereArgs:[voucherId,voucherId,voucherId],orderBy:'created_at,source'),
       'receipt_corrections': receiptCorrections,
       'owner_settlement': ownerSettlementRows.isEmpty
           ? null
