@@ -37,11 +37,13 @@ class _PropertyUnitFinancialScreenState
 
   List<Map<String, dynamic>> get _visible {
     final rows = _rows.where((row) {
-      if (_contracts == 'الحالية' && row['contract_status'] != 'Active')
+      if (_contracts == 'الحالية' && row['contract_status'] != 'Active') {
         return false;
+      }
       if (_contracts == 'السابقة' &&
-          (row['contract_id'] == null || row['contract_status'] == 'Active'))
+          (row['contract_id'] == null || row['contract_status'] == 'Active')) {
         return false;
+      }
       if (_overdueOnly && _minor(row, 'overdue_minor') == 0) return false;
       return _search.isEmpty ||
           _labels.keys.any(

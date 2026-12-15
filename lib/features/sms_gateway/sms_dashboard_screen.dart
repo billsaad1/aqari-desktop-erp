@@ -98,7 +98,7 @@ class _SmsDashboardScreenState extends State<SmsDashboardScreen> {
   void _updatePreview(String template, Map<String, dynamic> variables) {
     String res = template;
     variables.forEach((key, value) {
-      res = res.replaceAll('{${key}}', value.toString());
+      res = res.replaceAll('{$key}', value.toString());
     });
     setState(() {
       _messagePreview = res;
@@ -202,10 +202,11 @@ class _SmsDashboardScreenState extends State<SmsDashboardScreen> {
         });
       }
     } catch (e) {
-      if (mounted)
+      if (mounted) {
         ScaffoldMessenger.of(
           context,
         ).showSnackBar(SnackBar(content: Text('خطأ: $e')));
+      }
     }
   }
 
@@ -325,8 +326,9 @@ class _SmsDashboardScreenState extends State<SmsDashboardScreen> {
     final canSendBulk = canSend && canViewTenantData && canViewReports;
     return Consumer2<LeasingProvider, SmsProvider>(
       builder: (context, leasingProv, smsProv, child) {
-        if (leasingProv.isLoading || smsProv.isLoading)
+        if (leasingProv.isLoading || smsProv.isLoading) {
           return const Center(child: CircularProgressIndicator());
+        }
 
         return Padding(
           padding: const EdgeInsets.all(24.0),
@@ -351,7 +353,7 @@ class _SmsDashboardScreenState extends State<SmsDashboardScreen> {
                   children: [
                     Expanded(
                       child: DropdownButtonFormField<int>(
-                        value: _selectedTenantId,
+                        initialValue: _selectedTenantId,
                         items: leasingProv.tenants
                             .map(
                               (t) => DropdownMenuItem<int>(
@@ -381,7 +383,7 @@ class _SmsDashboardScreenState extends State<SmsDashboardScreen> {
               Container(
                 padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(
-                  color: AppPalette.navy.withOpacity(0.05),
+                  color: AppPalette.navy.withValues(alpha: 0.05),
                   border: Border.all(
                     color: AppPalette.navy.withValues(alpha: 0.24),
                   ),
@@ -433,7 +435,7 @@ class _SmsDashboardScreenState extends State<SmsDashboardScreen> {
               Container(
                 padding: const EdgeInsets.all(24),
                 decoration: BoxDecoration(
-                  color: Colors.orange.withOpacity(0.1),
+                  color: Colors.orange.withValues(alpha: 0.1),
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: Row(
@@ -488,8 +490,9 @@ class SmsLogsScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     return Consumer<SmsProvider>(
       builder: (context, provider, child) {
-        if (provider.isLoading)
+        if (provider.isLoading) {
           return const Center(child: CircularProgressIndicator());
+        }
 
         return Padding(
           padding: const EdgeInsets.all(24.0),

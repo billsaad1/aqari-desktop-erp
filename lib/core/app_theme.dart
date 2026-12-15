@@ -54,8 +54,9 @@ abstract final class AppTheme {
       borderRadius: BorderRadius.circular(12),
     );
     final pointer = WidgetStateProperty.resolveWith<MouseCursor?>((states) {
-      if (states.contains(WidgetState.disabled))
+      if (states.contains(WidgetState.disabled)) {
         return SystemMouseCursors.basic;
+      }
       return SystemMouseCursors.click;
     });
 

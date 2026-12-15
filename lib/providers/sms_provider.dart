@@ -40,8 +40,9 @@ class SmsProvider with ChangeNotifier {
     if (error is TimeoutException) return 'انتهت مهلة الاتصال بمزود الرسائل';
     if (error is SocketException) return 'تعذر الاتصال بمزود الرسائل';
     if (error is HttpException &&
-        error.message.startsWith('استجاب مزود الرسائل'))
+        error.message.startsWith('استجاب مزود الرسائل')) {
       return error.message;
+    }
     if (error is StateError) return error.message;
     return 'تعذر إرسال الرسالة؛ تحقق من إعداد المزود والاتصال';
   }

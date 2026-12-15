@@ -117,18 +117,21 @@ class _OperationsState extends State<_Operations> {
                         onChanged: (v) => values[item.key] = v.trim(),
                         validator: (v) {
                           final text = v?.trim() ?? '';
-                          if (text.isEmpty)
+                          if (text.isEmpty) {
                             return optional.contains(item.key)
                                 ? null
                                 : 'حقل مطلوب';
+                          }
                           if (item.key.endsWith('_id') &&
-                              (int.tryParse(text) ?? 0) <= 0)
+                              (int.tryParse(text) ?? 0) <= 0) {
                             return 'رقم سجل غير صالح';
+                          }
                           if (item.key == 'amount' &&
                               !RegExp(
                                 r'^[0-9]{1,12}([.][0-9]{1,2})?$',
-                              ).hasMatch(text))
+                              ).hasMatch(text)) {
                             return 'أدخل مبلغًا بمنزلتين عشريتين كحد أقصى';
+                          }
                           return null;
                         },
                       ),
@@ -226,8 +229,9 @@ class _OperationsState extends State<_Operations> {
       ],
     );
     if (!current || f == null) return;
-    if (await f.length() > 8388608)
+    if (await f.length() > 8388608) {
       throw ArgumentError('الحد الأقصى 8 ميجابايت');
+    }
     if (!current) return;
     final values = await form('أرشفة ملف • ${target.label} رقم $id', {
       'title': 'عنوان المرفق',
@@ -370,7 +374,7 @@ class _OperationsState extends State<_Operations> {
               itemCount: visible.length,
               itemBuilder: (ctx, i) {
                 final r = visible[i];
-                if (widget.archive)
+                if (widget.archive) {
                   return ListTile(
                     leading: const Icon(Icons.description_outlined),
                     title: Text("${r['title']} • ${r['category']}"),
@@ -379,6 +383,7 @@ class _OperationsState extends State<_Operations> {
                     ),
                     onTap: busy ? null : () => run(() => preview(r)),
                   );
+                }
                 return Card(
                   child: ListTile(
                     title: Text(

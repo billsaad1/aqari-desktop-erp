@@ -260,16 +260,18 @@ class AuthProvider with ChangeNotifier {
     if (_disposed) throw StateError('جلسة الدخول غير متاحة');
     final generation = ++_sessionGeneration;
     final user = _currentUser;
-    if (user == null || user.id == null)
+    if (user == null || user.id == null) {
       throw StateError('لا توجد جلسة مستخدم صالحة');
+    }
     if (!CryptoUtils.isValidNumericPin(newPassword)) {
       throw ArgumentError('كلمة المرور يجب أن تتكون من 4 أو 5 أرقام');
     }
 
     final passwordHash = CryptoUtils.hashPassword(newPassword);
     await DatabaseHelper.instance.updateUserPassword(user.id!, passwordHash);
-    if (!_isCurrentGeneration(generation) || _currentUser?.id != user.id)
+    if (!_isCurrentGeneration(generation) || _currentUser?.id != user.id) {
       return;
+    }
     _sessionPasswordHash = passwordHash;
     _currentUser = User(
       id: user.id,

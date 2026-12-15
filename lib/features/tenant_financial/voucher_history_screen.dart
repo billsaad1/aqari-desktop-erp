@@ -632,14 +632,16 @@ class _VoucherDetailsDialogState extends State<_VoucherDetailsDialog> {
                             if (text.isEmpty) return null;
                             if (!RegExp(
                               r'^[0-9]+([.][0-9]{1,2})?$',
-                            ).hasMatch(text))
+                            ).hasMatch(text)) {
                               return 'أدخل مبلغًا بمنزلتين عشريتين كحد أقصى';
+                            }
                             final amount = double.tryParse(text);
                             if (amount == null ||
                                 amount <= 0 ||
                                 amount >
-                                    (row['remaining_after_reversal'] as num))
+                                    (row['remaining_after_reversal'] as num)) {
                               return 'المبلغ خارج الرصيد المتاح';
+                            }
                             return null;
                           },
                           onChanged: (value) => setDialogState(() {
@@ -753,13 +755,14 @@ class _VoucherDetailsDialogState extends State<_VoucherDetailsDialog> {
                             firstDate: DateTime(1900),
                             lastDate: DateTime.now(),
                           );
-                          if (date != null && context.mounted)
+                          if (date != null && context.mounted) {
                             setDialogState(() {
                               correctionDate = DateFormat(
                                 'yyyy-MM-dd',
                               ).format(date);
                               confirmsActualAmount = false;
                             });
+                          }
                         },
                       ),
                     ),
@@ -998,8 +1001,9 @@ class _VoucherDetailsDialogState extends State<_VoucherDetailsDialog> {
                                       ),
                                     ),
                                   );
-                              if (mounted && result != null)
+                              if (mounted && result != null) {
                                 await _loadDetails();
+                              }
                             },
                     ),
                   if (canCorrectAmount)

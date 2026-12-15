@@ -151,7 +151,7 @@ class _ChartOfAccountsScreenState extends State<ChartOfAccountsScreen> {
                       const SizedBox(height: 12),
                     ] else ...[
                       DropdownButtonFormField<String>(
-                        value: accountType,
+                        initialValue: accountType,
                         items: availableTypes
                             .map(
                               (type) => DropdownMenuItem(

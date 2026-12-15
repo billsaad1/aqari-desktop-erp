@@ -80,22 +80,25 @@ extension PropertyOperations on DatabaseHelper {
         !['المالك', 'المستأجر', 'المكتب'].contains(responsible) ||
         contractor.trim().isEmpty ||
         contractor.length > 150 ||
-        parts.length > 500)
+        parts.length > 500) {
       throw ArgumentError('بيانات البلاغ غير صالحة');
+    }
     if (unit != null &&
         (await tx.rawQuery('SELECT 1 FROM units WHERE id=? AND property_id=?', [
           unit,
           property,
-        ])).isEmpty)
+        ])).isEmpty) {
       throw StateError('الوحدة لا تخص العقار');
+    }
     if (tenant != null) {
       PermissionRuntime.require('leasing', AppPermissionAction.view);
       if (unit == null ||
           (await tx.rawQuery(
             "SELECT 1 FROM contracts WHERE tenant_id=? AND unit_id=? AND status='Active'",
             [tenant, unit],
-          )).isEmpty)
+          )).isEmpty) {
         throw StateError('المستأجر لا يملك عقدًا نشطًا للوحدة');
+      }
     }
     final id = await tx.insert('maintenance_jobs', {
       'property_id': property,
@@ -134,15 +137,20 @@ extension PropertyOperations on DatabaseHelper {
     if (approving) {
       if (job['created_by'] == actor ||
           actualMinor != null ||
-          expenseVoucher != null)
+          expenseVoucher != null) {
         throw StateError('يلزم اعتماد البلاغ من مستخدم آخر قبل الإغلاق');
+      }
     } else {
-      if (job['status'] != 'approved' || actualMinor == null || actualMinor < 0)
+      if (job['status'] != 'approved' ||
+          actualMinor == null ||
+          actualMinor < 0) {
         throw StateError('لا يمكن إغلاق البلاغ بهذه البيانات');
+      }
       if (actualMinor > 0 &&
           job['responsible'] == 'المكتب' &&
-          expenseVoucher == null)
+          expenseVoucher == null) {
         throw StateError('يلزم سند صرف مصروف المكتب');
+      }
       if (expenseVoucher != null) {
         PermissionRuntime.require('accounting', AppPermissionAction.post);
         final rows = await tx.rawQuery(
@@ -160,10 +168,11 @@ extension PropertyOperations on DatabaseHelper {
             GROUP BY v.id HAVING SUM(CAST(ROUND(l.debit*100) AS INTEGER))=?""",
           [job['property_id'], expenseVoucher, actualMinor, actualMinor],
         );
-        if (rows.isEmpty)
+        if (rows.isEmpty) {
           throw StateError(
             'تحقق من سند صرف المصروف ومبلغه ومركز التكلفة المنفرد للعقار',
           );
+        }
       }
     }
     await tx.update(
@@ -215,8 +224,9 @@ extension PropertyOperations on DatabaseHelper {
         category.length > 60 ||
         RegExp(r'[/\\\x00-\x1f]').hasMatch(title) ||
         bytes.length < 12 ||
-        bytes.length > 8388608)
+        bytes.length > 8388608) {
       throw ArgumentError('تحقق من الاسم والتصنيف وحجم الملف حتى 8 ميجابايت');
+    }
     final data = Uint8List.fromList(bytes);
     final String format;
     if (ascii.decode(data.take(5).toList(), allowInvalid: true) == '%PDF-') {
@@ -225,14 +235,16 @@ extension PropertyOperations on DatabaseHelper {
       format = 'pdf';
     } else {
       final decoder = img.findDecoderForData(data);
-      if (decoder is! img.PngDecoder && decoder is! img.JpegDecoder)
+      if (decoder is! img.PngDecoder && decoder is! img.JpegDecoder) {
         throw ArgumentError('الملفات المقبولة PDF أو PNG أو JPEG');
+      }
       final info = decoder!.startDecode(data);
       if (info == null ||
           info.width * info.height > 16000000 ||
           info.numFrames != 1 ||
-          decoder.decodeFrame(0) == null)
+          decoder.decodeFrame(0) == null) {
         throw ArgumentError('الصورة تالفة أو كبيرة أو متحركة');
+      }
       format = decoder is img.PngDecoder ? 'png' : 'jpg';
     }
     final digest = sha256.convert(data).toString();
@@ -245,8 +257,9 @@ extension PropertyOperations on DatabaseHelper {
         columns: ['id'],
         where: 'id=?',
         whereArgs: [id],
-      )).isEmpty)
+      )).isEmpty) {
         throw StateError('السجل المرتبط غير موجود');
+      }
       final doc = await tx.insert('archived_documents', {
         target.column: id,
         'title': title.trim(),
@@ -292,8 +305,9 @@ extension PropertyOperations on DatabaseHelper {
       whereArgs: [document, id],
     )).single;
     final bytes = row['content'] as Uint8List;
-    if (sha256.convert(bytes).toString() != row['digest'])
+    if (sha256.convert(bytes).toString() != row['digest']) {
       throw StateError('فشل التحقق من سلامة المرفق');
+    }
     return bytes;
   });
 }

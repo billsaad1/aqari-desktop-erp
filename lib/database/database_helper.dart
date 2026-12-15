@@ -4267,8 +4267,9 @@ class DatabaseHelper {
       if (parentValue == null) {
         accountType = account['account_type']?.toString() ?? '';
         final rootCode = _accountTypeRootCodes[accountType];
-        if (rootCode == null)
+        if (rootCode == null) {
           throw ArgumentError('نوع الحساب الرئيسي غير صالح');
+        }
         final existingType = await txn.query(
           'accounts',
           columns: ['id'],
@@ -4308,8 +4309,9 @@ class DatabaseHelper {
         whereArgs: [code],
         limit: 1,
       );
-      if (codeCollision.isNotEmpty)
+      if (codeCollision.isNotEmpty) {
         throw StateError('رمز الحساب مستخدم بالفعل');
+      }
 
       final id = await txn.insert('accounts', {
         'code': code,
@@ -5197,8 +5199,9 @@ class DatabaseHelper {
       whereArgs: [accountId],
       limit: 1,
     );
-    if (children.isNotEmpty)
+    if (children.isNotEmpty) {
       throw ArgumentError('لا يمكن الترحيل على حساب تجميعي');
+    }
 
     final visited = <int>{accountId};
     var parentId = account['parent_id'] as int?;
@@ -5356,8 +5359,9 @@ class DatabaseHelper {
         where: 'code = ?',
         whereArgs: ['2101'],
       );
-      if (parentResult.isEmpty)
+      if (parentResult.isEmpty) {
         throw Exception('حساب الملاك الرئيسي غير موجود (2101)');
+      }
 
       final parentId = parentResult.first['id'] as int;
       final newCode = await _nextAccountCodeTx(txn, parentId);
@@ -5767,8 +5771,9 @@ class DatabaseHelper {
         where: 'code = ?',
         whereArgs: ['1201'],
       );
-      if (parentResult.isEmpty)
+      if (parentResult.isEmpty) {
         throw Exception('حساب ذمم المستأجرين غير موجود (1201)');
+      }
 
       final parentId = parentResult.first['id'] as int;
       await _repairUnusedLegacyTenantLinksTx(txn, parentId);
@@ -5932,8 +5937,9 @@ class DatabaseHelper {
       whereArgs: [unit['property_id']],
       limit: 1,
     );
-    if (propertyRows.isEmpty)
+    if (propertyRows.isEmpty) {
       throw StateError('العقار المرتبط بالوحدة غير موجود');
+    }
     final property = propertyRows.first;
     final effectiveOwnerId = unit['owner_id'] ?? property['owner_id'];
     if (effectiveOwnerId is! int || effectiveOwnerId <= 0) {
@@ -7226,8 +7232,9 @@ class DatabaseHelper {
         ''',
         [invoiceId],
       );
-      if (invoices.isEmpty)
+      if (invoices.isEmpty) {
         throw StateError('الفاتورة الأصلية غير مرتبطة بمستأجر');
+      }
       final invoice = invoices.first;
       final invoiceNet = (invoice['net_amount'] as num).toDouble();
       final invoiceTax = (invoice['tax_amount'] as num).toDouble();
@@ -7533,8 +7540,9 @@ class DatabaseHelper {
         whereArgs: [originalJournalId],
         orderBy: 'id',
       );
-      if (lines.isEmpty)
+      if (lines.isEmpty) {
         throw StateError('قيد الإشعار بلا أسطر؛ يلزم فحص يدوي');
+      }
       final journalId = await txn.insert('journal_entries', {
         'entry_date': reversalDate,
         'description': 'عكس إشعار دائن رقم $creditNoteId: $normalizedReason',
@@ -7972,10 +7980,11 @@ class DatabaseHelper {
             ''',
             [requested['id'], tenantId],
           );
-          if (rows.isEmpty)
+          if (rows.isEmpty) {
             throw StateError(
               'القسط المحدد لا يتبع هذا المستأجر أو أن عقده غير نشط',
             );
+          }
           final current = rows.first;
           final linkedInvoices = await txn.query(
             'tax_invoices',
@@ -8002,8 +8011,9 @@ class DatabaseHelper {
             );
           }
           final status = newPaid >= total - 0.001 ? 'Paid' : 'Partially Paid';
-          if (requested['status'] != status)
+          if (requested['status'] != status) {
             throw ArgumentError('حالة القسط لا تطابق المبلغ المدفوع');
+          }
           final allocatedAmount = newPaid - oldPaid;
           allocatedCents += (allocatedAmount * 100).round();
           verifiedUpdates.add({
@@ -8133,8 +8143,9 @@ class DatabaseHelper {
           where: 'id = ? AND paid_amount = ?',
           whereArgs: [installment['id'], installment['old_paid']],
         );
-        if (changed != 1)
+        if (changed != 1) {
           throw StateError('تم تحديث القسط من عملية أخرى؛ أُلغيت المعاملة');
+        }
       }
       await _recordAuditTx(
         txn,
@@ -8730,8 +8741,9 @@ class DatabaseHelper {
           where: 'id = ? AND paid_amount = ?',
           whereArgs: [entry.key, oldPaid],
         );
-        if (changed != 1)
+        if (changed != 1) {
           throw StateError('تغير القسط أثناء المطابقة؛ أُلغيت المعاملة');
+        }
       }
       final changed = await txn.update(
         'legacy_tenant_payment_reviews',
@@ -8964,8 +8976,9 @@ class DatabaseHelper {
           where: 'id = ? AND paid_amount = ?',
           whereArgs: [installmentId, oldPaid],
         );
-        if (changed != 1)
+        if (changed != 1) {
           throw StateError('تغير القسط أثناء الاسترداد؛ أُلغيت المعاملة');
+        }
       }
       await _recordAuditTx(
         txn,

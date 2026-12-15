@@ -165,7 +165,7 @@ class _TenantNoticesScreenState extends State<TenantNoticesScreen> {
       PermissionRuntime.require('notices', AppPermissionAction.print);
       if (!canContinue()) return;
       final bytes = await provider.buildPdf(id);
-      if (!canContinue()) return;
+      if (!mounted || !canContinue()) return;
       PermissionRuntime.require('notices', AppPermissionAction.print);
       await PdfDocumentPreviewDialog.show(
         context: context,

@@ -34,8 +34,9 @@ extension UnitFinancialStatement on DatabaseHelper {
           if (id is int) before[id] = row;
         }
       }
-      if (revision != PermissionRuntime.authorizationRevision.value)
+      if (revision != PermissionRuntime.authorizationRevision.value) {
         throw StateError('تغيرت الصلاحيات');
+      }
       return end.map((row) {
         final prior = before[row['contract_id']];
         int old(String key) => (prior?[key] as int?) ?? 0;
@@ -44,8 +45,9 @@ extension UnitFinancialStatement on DatabaseHelper {
         final periodDue = delta('due_minor');
         final periodPaid = delta('paid_minor');
         final closing = (row['due_minor'] as int) - (row['paid_minor'] as int);
-        if (opening + periodDue - periodPaid != closing)
+        if (opening + periodDue - periodPaid != closing) {
           throw StateError('تعذرت مطابقة حركة العقد');
+        }
         return <String, dynamic>{
           ...row,
           'opening_minor': opening,

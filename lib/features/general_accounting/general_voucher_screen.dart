@@ -85,9 +85,12 @@ class _GeneralVoucherScreenState extends State<GeneralVoucherScreen> {
       if (!mounted) return;
       final provider = context.read<AccountingProvider>();
       try {
-        await Future.wait([provider.loadAccounts(),provider.loadCostCenters()]);
+        await Future.wait([
+          provider.loadAccounts(),
+          provider.loadCostCenters(),
+        ]);
       } finally {
-        if(mounted)setState(()=>_loadingSource=false);
+        if (mounted) setState(() => _loadingSource = false);
       }
     });
   }
@@ -337,14 +340,31 @@ class _GeneralVoucherScreenState extends State<GeneralVoucherScreen> {
 
     return Consumer<AccountingProvider>(
       builder: (context, provider, child) {
-        if (provider.isLoading || _loadingSource)
+        if (provider.isLoading || _loadingSource) {
           return const Center(child: CircularProgressIndicator());
+        }
 
-        if(widget.source!=null && (revision!=PermissionRuntime.authorizationRevision.value ||
-          !provider.detailAccounts.any((a)=>a['id']==_cashAccountId) ||
-          _lines.any((l)=>(l.accountId!=null&&!provider.detailAccounts.any((a)=>a['id']==l.accountId)) ||
-             (l.costCenterId!=null&&!provider.costCenters.any((c)=>c['id']==l.costCenterId))))) {
-          return const Center(child:Text('تغيرت الصلاحيات أو تعذر تحميل حسابات السند ومراكز التكلفة. أعد فتح السند.'));
+        if (widget.source != null &&
+            (revision != PermissionRuntime.authorizationRevision.value ||
+                !provider.detailAccounts.any(
+                  (a) => a['id'] == _cashAccountId,
+                ) ||
+                _lines.any(
+                  (l) =>
+                      (l.accountId != null &&
+                          !provider.detailAccounts.any(
+                            (a) => a['id'] == l.accountId,
+                          )) ||
+                      (l.costCenterId != null &&
+                          !provider.costCenters.any(
+                            (c) => c['id'] == l.costCenterId,
+                          )),
+                ))) {
+          return const Center(
+            child: Text(
+              'تغيرت الصلاحيات أو تعذر تحميل حسابات السند ومراكز التكلفة. أعد فتح السند.',
+            ),
+          );
         }
         return Padding(
           padding: const EdgeInsets.all(24.0),
@@ -455,7 +475,7 @@ class _GeneralVoucherScreenState extends State<GeneralVoucherScreen> {
                       ),
                       const SizedBox(height: 24),
                       DropdownButtonFormField<int>(
-                        value: _cashAccountId,
+                        initialValue: _cashAccountId,
                         items: provider.detailAccounts
                             .where(
                               (account) =>
@@ -516,7 +536,7 @@ class _GeneralVoucherScreenState extends State<GeneralVoucherScreen> {
                                     Expanded(
                                       flex: 4,
                                       child: DropdownButtonFormField<int>(
-                                        value: line.accountId,
+                                        initialValue: line.accountId,
                                         items: provider.detailAccounts
                                             .where(
                                               (account) =>
@@ -593,7 +613,7 @@ class _GeneralVoucherScreenState extends State<GeneralVoucherScreen> {
                                   children: [
                                     Expanded(
                                       child: DropdownButtonFormField<int>(
-                                        value: line.costCenterId,
+                                        initialValue: line.costCenterId,
                                         items: provider.costCenters
                                             .map(
                                               (center) => DropdownMenuItem<int>(

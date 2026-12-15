@@ -188,6 +188,7 @@ class _CreditNoteScreenState extends State<CreditNoteScreen> {
     setState(() => _processing = true);
     try {
       await DatabaseHelper.instance.postCreditNote(id);
+      if (!mounted) return;
       await Provider.of<AccountingProvider>(context, listen: false).loadAccounts();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -257,6 +258,7 @@ class _CreditNoteScreenState extends State<CreditNoteScreen> {
         reversalDate: DateFormat('yyyy-MM-dd').format(DateTime.now()),
         reason: result,
       );
+      if (!mounted) return;
       await Provider.of<AccountingProvider>(context, listen: false).loadAccounts();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -430,7 +432,7 @@ class _CreditNoteScreenState extends State<CreditNoteScreen> {
                             const Text('لا توجد فاتورة ذات رصيد غير معكوس متاح. الفواتير التاريخية غير المرتبطة بقيد موثوق لا تُرحّل آليًا.'),
                           if (_candidates.isNotEmpty)
                             DropdownButtonFormField<int>(
-                              value: _selectedInvoiceId,
+                              initialValue: _selectedInvoiceId,
                               isExpanded: true,
                               items: _candidates.map((row) {
                                 final id = (row['invoice_id'] as num).toInt();

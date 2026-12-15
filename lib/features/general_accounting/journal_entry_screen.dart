@@ -198,10 +198,11 @@ class _JournalEntryScreenState extends State<JournalEntryScreen> {
         );
       }
     } catch (e) {
-      if (mounted)
+      if (mounted) {
         ScaffoldMessenger.of(
           context,
         ).showSnackBar(SnackBar(content: Text('تعذرت الطباعة: $e')));
+      }
     }
   }
 
@@ -220,10 +221,11 @@ class _JournalEntryScreenState extends State<JournalEntryScreen> {
         );
       }
     } catch (e) {
-      if (mounted)
+      if (mounted) {
         ScaffoldMessenger.of(
           context,
         ).showSnackBar(SnackBar(content: Text('تعذر حفظ PDF: $e')));
+      }
     }
   }
 
@@ -231,8 +233,9 @@ class _JournalEntryScreenState extends State<JournalEntryScreen> {
   Widget build(BuildContext context) {
     return Consumer<AccountingProvider>(
       builder: (context, provider, child) {
-        if (provider.isLoading)
+        if (provider.isLoading) {
           return const Center(child: CircularProgressIndicator());
+        }
 
         return Padding(
           padding: const EdgeInsets.all(24.0),
@@ -458,7 +461,7 @@ class _JournalEntryScreenState extends State<JournalEntryScreen> {
           Expanded(
             flex: 3,
             child: DropdownButtonFormField<int>(
-              value: line.accountId,
+              initialValue: line.accountId,
               items: accounts
                   .map(
                     (a) => DropdownMenuItem<int>(
@@ -527,7 +530,7 @@ class _JournalEntryScreenState extends State<JournalEntryScreen> {
           Expanded(
             flex: 2,
             child: DropdownButtonFormField<int>(
-              value: line.costCenterId,
+              initialValue: line.costCenterId,
               items: costCenters
                   .map(
                     (c) => DropdownMenuItem<int>(

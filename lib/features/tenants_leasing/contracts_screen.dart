@@ -64,8 +64,8 @@ class _ContractsScreenState extends State<ContractsScreen> {
 
   // Custom structure to hold manual edit controllers for each installment
   List<Map<String, dynamic>> _generatedInstallments = [];
-  List<TextEditingController> _instAmountControllers = [];
-  List<TextEditingController> _instDateControllers = [];
+  final List<TextEditingController> _instAmountControllers = [];
+  final List<TextEditingController> _instDateControllers = [];
 
   void _disposeInstallmentControllers() {
     for (var c in _instAmountControllers) {
@@ -193,8 +193,9 @@ class _ContractsScreenState extends State<ContractsScreen> {
         whereArgs: [unitId],
         limit: 1,
       );
-      if (unitRows.isEmpty)
+      if (unitRows.isEmpty) {
         throw StateError('الوحدة المرتبطة بالعقد غير موجودة');
+      }
       final nextStart = DateTime(
         previousEnd.year,
         previousEnd.month,
@@ -475,10 +476,11 @@ class _ContractsScreenState extends State<ContractsScreen> {
           });
         }
       } catch (e) {
-        if (mounted)
+        if (mounted) {
           ScaffoldMessenger.of(
             context,
           ).showSnackBar(SnackBar(content: Text('خطأ: $e')));
+        }
       } finally {
         if (mounted) setState(() => _isSavingContract = false);
       }
@@ -563,7 +565,7 @@ class _ContractsScreenState extends State<ContractsScreen> {
                         ],
                         const SizedBox(height: 16),
                         DropdownButtonFormField<int>(
-                          value: _selectedTenantId,
+                          initialValue: _selectedTenantId,
                           items: leasingProv.tenants
                               .map(
                                 (t) => DropdownMenuItem<int>(
@@ -582,7 +584,7 @@ class _ContractsScreenState extends State<ContractsScreen> {
                         ),
                         const SizedBox(height: 16),
                         DropdownButtonFormField<int>(
-                          value: _selectedUnitId,
+                          initialValue: _selectedUnitId,
                           isExpanded: true,
                           items: formUnits.map((u) {
                             final propName = propProv.properties.firstWhere(
@@ -746,7 +748,7 @@ class _ContractsScreenState extends State<ContractsScreen> {
                         ),
                         const SizedBox(height: 16),
                         DropdownButtonFormField<String>(
-                          value: _paymentMethod,
+                          initialValue: _paymentMethod,
                           items:
                               [
                                     'شهري',
@@ -1307,8 +1309,9 @@ class _ContractsScreenState extends State<ContractsScreen> {
         whereArgs: [unit['owner_id'] ?? property['owner_id']],
         limit: 1,
       );
-      if (ownerRows.isNotEmpty)
+      if (ownerRows.isNotEmpty) {
         owner = Map<String, dynamic>.from(ownerRows.first);
+      }
 
       var unitTypeName = '';
       if (unit['unit_type_id'] != null) {
@@ -1319,8 +1322,9 @@ class _ContractsScreenState extends State<ContractsScreen> {
           whereArgs: [unit['unit_type_id']],
           limit: 1,
         );
-        if (rows.isNotEmpty)
+        if (rows.isNotEmpty) {
           unitTypeName = rows.first['name']?.toString() ?? '';
+        }
       }
       var propertyTypeName = '';
       if (property['property_type_id'] != null) {

@@ -29,8 +29,9 @@ extension GeneralCorrection on DatabaseHelper {
     PermissionRuntime.require('voucher_history', AppPermissionAction.view);
     if (reason.trim().isEmpty ||
         reason.trim().length > 500 ||
-        !_isIsoCalendarDate(date))
+        !_isIsoCalendarDate(date)) {
       throw ArgumentError('تاريخ التصحيح أو السبب غير صالح');
+    }
     final rows = await tx.rawQuery(
       '''SELECT v.*, j.entry_date FROM vouchers v
       JOIN journal_entries j ON j.id=v.journal_entry_id AND j.is_posted=1
@@ -46,13 +47,15 @@ extension GeneralCorrection on DatabaseHelper {
       ''',
       [source, kind],
     );
-    if (rows.length != 1)
+    if (rows.length != 1) {
       throw StateError('سند غير مؤهل، مرتبط بمستند آخر أو سبق عكسه');
+    }
     final old = rows.single;
     if (old['entry_date'] != old['voucher_date'] ||
         !_isIsoCalendarDate(old['entry_date'] as String) ||
-        date.compareTo(old['entry_date'] as String) < 0)
+        date.compareTo(old['entry_date'] as String) < 0) {
       throw StateError('تاريخ التصحيح يسبق الأصل أو تاريخ الأصل غير متطابق');
+    }
     final lines = await tx.query(
       'journal_lines',
       where: 'journal_entry_id=?',
@@ -60,8 +63,9 @@ extension GeneralCorrection on DatabaseHelper {
       orderBy: 'id',
     );
     final total = (old['amount'] as num).toDouble();
-    if (lines.length < 2 || !_hasCentPrecision(total) || total <= 0)
+    if (lines.length < 2 || !_hasCentPrecision(total) || total <= 0) {
       throw StateError('بيانات قيد الأصل غير مكتملة');
+    }
     final cash = lines.first['account_id'] as int;
     await _requireOwnerSettlementCashAccountTx(tx, cash);
     var sum = 0;
@@ -74,21 +78,25 @@ extension GeneralCorrection on DatabaseHelper {
           !_hasCentPrecision(credit) ||
           (isCash == receipt
               ? (debit <= 0 || credit != 0)
-              : (credit <= 0 || debit != 0)))
+              : (credit <= 0 || debit != 0))) {
         throw StateError('اتجاه أو دقة بند القيد غير صالح');
+      }
       final cents = InternalTax.toMinorUnits(debit + credit);
       if (isCash) {
-        if (cents != InternalTax.toMinorUnits(total))
+        if (cents != InternalTax.toMinorUnits(total)) {
           throw StateError('مبلغ النقدية لا يطابق السند');
+        }
       } else {
-        if (line['account_id'] == cash)
+        if (line['account_id'] == cash) {
           throw StateError('حساب مقابل مكرر مع النقدية');
+        }
         await _requireLeafAccountTx(tx, line['account_id'] as int);
         sum += cents;
       }
     }
-    if (sum != InternalTax.toMinorUnits(total))
+    if (sum != InternalTax.toMinorUnits(total)) {
       throw StateError('القيد الأصلي غير متوازن');
+    }
     final description = 'عكس $kind رقم $source — $reason';
     final journal = await tx.insert('journal_entries', {
       'entry_date': date,
