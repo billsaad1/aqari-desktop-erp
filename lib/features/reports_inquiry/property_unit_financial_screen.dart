@@ -1,5 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:pdf/pdf.dart';
+import 'package:pdf/widgets.dart' as pw;
+import '../../core/print_utils.dart';
+import '../../core/pdf_preview_dialog.dart';
 import '../../core/permission_policy.dart';
 import '../../database/database_helper.dart';
 
@@ -93,6 +97,62 @@ class _PropertyUnitFinancialScreenState extends State<PropertyUnitFinancialScree
     'balance_minor': 'المتبقي',
   };
 
+  Future<void> _preview() async {
+    final generation = _generation;
+    try {
+      PermissionRuntime.require('reports', AppPermissionAction.view);
+      PermissionRuntime.require('reports', AppPermissionAction.print);
+      final property = _properties.firstWhere((p) => p['id'] == _propertyId);
+      final rows = List<Map<String, dynamic>>.of(_rows);
+      final company = await DatabaseHelper.instance.getCompanyInfo();
+      final theme = await PrintUtils.loadArabicTheme();
+      final pdf = pw.Document();
+      pdf.addPage(pw.MultiPage(
+        pageTheme: PrintUtils.pageTheme(theme: theme, companyInfo: company,
+          pageFormat: PdfPageFormat.a4.landscape,
+          margin: const pw.EdgeInsets.all(24)),
+        header: (_) => PrintUtils.buildHeader(company, true),
+        footer: (context) => PrintUtils.buildPageFooter(context, company),
+        build: (_) => [
+          pw.Text('كشف حساب الوحدات — ${property['name']}',
+            textDirection: pw.TextDirection.rtl),
+          pw.Text('كشف تراكمي للأقساط المجدولة والتخصيصات الموثقة بعد الرد والعكس. لا يمثل كشف حركة الصندوق. العملة: ${company?['default_currency'] ?? 'غير محددة'}',
+            textDirection: pw.TextDirection.rtl),
+          pw.SizedBox(height: 8),
+          pw.TableHelper.fromTextArray(
+            headers: ['الوحدة', 'المستأجر', 'رقم المستأجر', 'الهاتف', 'العقد', 'حالة العقد', ..._fields.values],
+            data: [
+              for (final r in rows) [
+                for (final key in ['unit_number','tenant_name','tenant_id','mobile','contract_id','contract_status'])
+                  r[key]?.toString() ?? '—',
+                for (final key in _fields.keys)
+                  r['contract_id'] == null ? '—' : _money(_minor(r, key)),
+              ],
+              ['الإجمالي', '', '', '', '', '',
+                for (final key in _fields.keys)
+                  _money(rows.fold<int>(0, (sum, r) => sum + _minor(r, key)))],
+            ],
+            tableDirection: pw.TextDirection.rtl,
+            headerDirection: pw.TextDirection.rtl,
+            headerStyle: pw.TextStyle(fontSize: 7, fontWeight: pw.FontWeight.bold),
+            cellStyle: const pw.TextStyle(fontSize: 7),
+          ),
+        ],
+      ));
+      final bytes = await pdf.save();
+      if (!mounted || generation != _generation) return;
+      PermissionRuntime.require('reports', AppPermissionAction.view);
+      PermissionRuntime.require('reports', AppPermissionAction.print);
+      await PdfDocumentPreviewDialog.show(context: context, bytes: bytes,
+        fileName: 'كشف_حساب_الوحدات',
+        preferredIntent: PdfPreviewIntent.printDocument, permissionModule: 'reports');
+    } catch (error) {
+      if (mounted && generation == _generation) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('تعذر إعداد الكشف: $error')));
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     if (!PermissionRuntime.allows('reports', AppPermissionAction.view)) {
@@ -101,7 +161,12 @@ class _PropertyUnitFinancialScreenState extends State<PropertyUnitFinancialScree
     return Padding(
       padding: const EdgeInsets.all(20),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Text('كشف حساب الوحدات', style: Theme.of(context).textTheme.headlineSmall),
+        Row(children: [
+          Expanded(child: Text('كشف حساب الوحدات', style: Theme.of(context).textTheme.headlineSmall)),
+          if (PermissionRuntime.allows('reports', AppPermissionAction.print))
+            OutlinedButton.icon(onPressed: _loading || _propertyId == null || _error != null ? null : _preview,
+              icon: const Icon(Icons.picture_as_pdf), label: const Text('معاينة / طباعة PDF')),
+        ]),
         const SizedBox(height: 12),
         Row(children: [
           Expanded(child: DropdownButtonFormField<int>(
