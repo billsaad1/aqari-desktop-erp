@@ -802,7 +802,10 @@ class PrintUtils {
                             bottom: 7,
                           ),
                           child: pw.Text(
-                            'استلمنا من: ${targetName.trim()}',
+                            voucherType == 'سند قبض مستأجر' ||
+                                    voucherType == 'قبض مستأجر'
+                                ? 'استلمنا من المستأجر: ${targetName.trim()}'
+                                : 'استلمنا من: ${targetName.trim()}',
                             textDirection: pw.TextDirection.rtl,
                             textAlign: pw.TextAlign.start,
                             overflow: pw.TextOverflow.visible,
