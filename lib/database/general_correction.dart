@@ -38,7 +38,10 @@ extension GeneralCorrection on DatabaseHelper {
       WHERE v.id=? AND v.voucher_type=? AND v.tenant_id IS NULL
       AND NOT EXISTS(SELECT 1 FROM general_corrections g WHERE g.source=v.id)
       AND NOT EXISTS(SELECT 1 FROM maintenance_jobs m WHERE m.expense_voucher_id=v.id)
-      AND NOT EXISTS(SELECT 1 FROM owner_settlements s WHERE s.voucher_id=v.id)
+      AND ((v.voucher_type='صرف مستحقات مالك' AND EXISTS(
+        SELECT 1 FROM owner_settlements s WHERE s.voucher_id=v.id AND s.journal_entry_id=j.id
+        AND s.amount_minor=CAST(ROUND(v.amount*100) AS INTEGER)))
+        OR (v.voucher_type<>'صرف مستحقات مالك' AND NOT EXISTS(SELECT 1 FROM owner_settlements s WHERE s.voucher_id=v.id)))
       AND NOT EXISTS(SELECT 1 FROM vouchers other WHERE other.journal_entry_id=j.id AND other.id<>v.id)
       AND NOT EXISTS(SELECT 1 FROM treasury_events t JOIN journal_lines l ON l.id=t.matched_line_id WHERE l.journal_entry_id=j.id)
       AND NOT EXISTS(SELECT 1 FROM tax_invoices i WHERE i.journal_entry_id=j.id)
@@ -66,12 +69,26 @@ extension GeneralCorrection on DatabaseHelper {
     if (lines.length < 2 || !_hasCentPrecision(total) || total <= 0) {
       throw StateError('بيانات قيد الأصل غير مكتملة');
     }
-    final cash = lines.first['account_id'] as int;
+    final ownerSettlement = kind == 'صرف مستحقات مالك';
+    if (ownerSettlement) {
+      final linked = (await tx.query(
+        'owner_settlements',
+        where: 'voucher_id=?',
+        whereArgs: [source],
+      )).single;
+      if (lines.length != 2 ||
+          linked['owner_account_id'] != lines.first['account_id'] ||
+          linked['cash_account_id'] != lines.last['account_id']) {
+        throw StateError('لا يطابق قيد السداد بيانات تسوية المالك');
+      }
+    }
+    final cashLine = ownerSettlement ? lines.last : lines.first;
+    final cash = cashLine['account_id'] as int;
     await _requireOwnerSettlementCashAccountTx(tx, cash);
     var sum = 0;
     final receipt = kind == 'قبض عام';
     for (final line in lines) {
-      final isCash = line['id'] == lines.first['id'];
+      final isCash = line['id'] == cashLine['id'];
       final debit = (line['debit'] as num).toDouble();
       final credit = (line['credit'] as num).toDouble();
       if (!_hasCentPrecision(debit) ||

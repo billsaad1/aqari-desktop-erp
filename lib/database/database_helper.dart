@@ -4968,8 +4968,10 @@ class DatabaseHelper {
     required String settlementDate,
     required int cashAccountId,
     required String description,
+    int? correctSource, String? correctionReason,
   }) async {
     PermissionRuntime.require('accounting', AppPermissionAction.post);
+    final revision=PermissionRuntime.authorizationRevision.value;
     final reason = description.trim();
     if (ownerId <= 0 || cashAccountId <= 0 || amountMinor <= 0) {
       throw ArgumentError('اختر المالك وحساب الصندوق وأدخل مبلغًا موجبًا');
@@ -5013,6 +5015,7 @@ class DatabaseHelper {
         throw ArgumentError('اختر حساب صندوق أو بنك تفصيليًا صالحًا');
       }
 
+      final reversal=correctSource==null?null:await _reverseGeneral(txn,correctSource,'صرف مستحقات مالك',date,correctionReason?.trim()??'');
       final ownerBalanceNow = await _postedAccountBalanceMinorTx(
         txn,
         ownerAccountId,
@@ -5124,6 +5127,12 @@ class DatabaseHelper {
           PermissionRuntime.role != actorRole) {
         throw StateError('تغيرت الجلسة أثناء الترحيل؛ أُلغيت العملية');
       }
+      if(correctSource!=null){
+        final link={'source':correctSource,'reversal':reversal,'replacement':voucherId,'reason':correctionReason!.trim(),'actor':actorId};
+        await txn.insert('general_corrections',link);
+        await _recordAuditTx(txn,action:'OWNER_SETTLEMENT_CORRECTED',entityType:'voucher',entityId:correctSource,amountMinor:amountMinor,details:link);
+      }
+      if(revision!=PermissionRuntime.authorizationRevision.value)throw StateError('تغيرت صلاحيات المستخدم');
       return voucherId;
     });
   }

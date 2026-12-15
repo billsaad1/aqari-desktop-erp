@@ -32,6 +32,7 @@ class AuditTrailScreen extends StatefulWidget {
   static const _actionLabels = <String, String>{
     'JOURNAL_ENTRY_POSTED': 'ترحيل قيد يومية',
     'GENERAL_VOUCHER_POSTED': 'ترحيل سند عام',
+    'OWNER_SETTLEMENT_CORRECTED': 'عكس واستبدال تسوية مالك',
     'OWNER_SETTLEMENT_POSTED': 'ترحيل سند سداد مالك',
     'TENANT_RECEIPT_POSTED': 'ترحيل سند قبض مستأجر',
     'MAINTENANCE_OPENED': 'فتح بلاغ صيانة',

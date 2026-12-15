@@ -1,3 +1,4 @@
+import '../general_accounting/owner_settlement_screen.dart';
 import '../general_accounting/general_voucher_screen.dart';
 import 'package:flutter/material.dart';
 import '../../core/erp_data_table.dart';
@@ -36,6 +37,7 @@ class _VoucherHistoryScreenState extends State<VoucherHistoryScreen> {
     'عكس قبض مستأجر',
     'صرف مستأجر',
     'صرف مستحقات مالك',
+    'عكس صرف مستحقات مالك',
   ];
 
   final _searchController = TextEditingController();
@@ -981,6 +983,47 @@ class _VoucherDetailsDialogState extends State<_VoucherDetailsDialog> {
                 spacing: 8,
                 runSpacing: 8,
                 children: [
+                  if (_data?['owner_settlement'] != null &&
+                      !((_data?['general_corrections'] as List?) ?? []).any(
+                        (link) => link['source'] == widget.voucherId,
+                      ) &&
+                      PermissionRuntime.allows(
+                        'accounting',
+                        AppPermissionAction.edit,
+                      ) &&
+                      PermissionRuntime.allows(
+                        'accounting',
+                        AppPermissionAction.post,
+                      ))
+                    OutlinedButton.icon(
+                      icon: const Icon(Icons.currency_exchange),
+                      label: const Text('تصحيح سداد المالك'),
+                      onPressed: _isWorking
+                          ? null
+                          : () async {
+                              final source = Map<String, dynamic>.from(
+                                _data!['owner_settlement'] as Map,
+                              )..['voucher_id'] = widget.voucherId;
+                              final result = await Navigator.of(context)
+                                  .push<int>(
+                                    MaterialPageRoute(
+                                      builder: (_) => Scaffold(
+                                        appBar: AppBar(
+                                          title: const Text(
+                                            'تصحيح تسوية المالك',
+                                          ),
+                                        ),
+                                        body: OwnerSettlementScreen(
+                                          correction: source,
+                                        ),
+                                      ),
+                                    ),
+                                  );
+                              if (mounted && result != null) {
+                                await _loadDetails();
+                              }
+                            },
+                    ),
                   if (canCorrectGeneralDescription &&
                       PermissionRuntime.allows(
                         'accounting',
