@@ -4430,6 +4430,28 @@ class DatabaseHelper {
   }
 
   // Journal Entries with Transactions
+  Future<Map<String, Object?>> manualCorrectionPreview(int id) => _treasuryTx(
+    AppPermissionAction.edit,
+    (tx, actor) => _manualSource(tx, id),
+  );
+
+  Future<Map<String, Object?>> _manualSource(Transaction tx, int id) async {
+    final rows = await tx.rawQuery(
+      '''SELECT j.description,substr(j.entry_date,1,10) day,a.amount_minor FROM journal_entries j
+      JOIN audit_logs a ON a.entity_id=j.id AND a.entity_type='journal_entry' AND a.action='JOURNAL_ENTRY_POSTED'
+      WHERE j.id=? AND j.is_posted=1
+      AND NOT EXISTS(SELECT 1 FROM audit_logs h WHERE h.entity_type='journal_entry' AND h.entity_id=j.id AND h.action='JOURNAL_ENTRY_CORRECTED')
+      AND NOT EXISTS(SELECT 1 FROM vouchers WHERE journal_entry_id=j.id)
+      AND NOT EXISTS(SELECT 1 FROM tax_invoices WHERE journal_entry_id=j.id)
+      AND NOT EXISTS(SELECT 1 FROM treasury_events e WHERE e.journal_id=j.id OR e.matched_line_id IN (SELECT id FROM journal_lines WHERE journal_entry_id=j.id))''',
+      [id],
+    );
+    if (rows.length != 1) {
+      throw StateError('القيد ليس يدويًا أو سبق تصحيحه أو تمت مطابقته');
+    }
+    return rows.single;
+  }
+
   Future<int> insertJournalEntryWithLines(
     Map<String, dynamic> header,
     List<Map<String, dynamic>> lines,
@@ -4488,8 +4510,62 @@ class DatabaseHelper {
       );
     }
 
+    final correction = header['corrects'] as int?;
+    final reason = (header['reason'] as String?)?.trim() ?? '';
+    final revision = PermissionRuntime.authorizationRevision.value;
+    if (correction != null) {
+      PermissionRuntime.require('accounting', AppPermissionAction.edit);
+      PermissionRuntime.require('accounting', AppPermissionAction.view);
+      if (reason.isEmpty) throw ArgumentError('سبب التصحيح مطلوب');
+    }
     final db = await instance.database;
     return db.transaction((txn) async {
+      int? reversal;
+      if (correction != null) {
+        final actor = await _verifiedAuditUserId(txn);
+        if (actor == null ||
+            (await txn.rawQuery(
+              'SELECT id FROM users WHERE id=? AND is_active=1',
+              [actor],
+            )).isEmpty) {
+          throw StateError('يلزم مستخدم نشط');
+        }
+        await _treasuryDate(txn, dateText);
+        final original = await _manualSource(txn, correction);
+        if (dateText.compareTo(original['day'] as String) < 0) {
+          throw StateError('تاريخ التصحيح يسبق الأصل');
+        }
+        final rows = await txn.query(
+          'journal_lines',
+          where: 'journal_entry_id=?',
+          whereArgs: [correction],
+        );
+        reversal = await txn.insert('journal_entries', {
+          'entry_date': dateText,
+          'description': 'عكس قيد يدوي #$correction — $reason',
+          'is_posted': 1,
+        });
+        int dr = 0, cr = 0;
+        for (final row in rows) {
+          final d = (row['credit'] as num).toDouble(),
+              c = (row['debit'] as num).toDouble();
+          if (d < 0 || c < 0 || (d > 0) == (c > 0)) {
+            throw StateError('سطر أصلي غير صالح');
+          }
+          dr += (d * 100).round();
+          cr += (c * 100).round();
+          await txn.insert(
+            'journal_lines',
+            {...row}
+              ..remove('id')
+              ..addAll({'journal_entry_id': reversal, 'debit': d, 'credit': c}),
+          );
+          await _updateBalanceTx(txn, row['account_id'] as int, d, c);
+        }
+        if (dr == 0 || dr != cr || dr != original['amount_minor']) {
+          throw StateError('القيد لا يطابق سجل الترحيل');
+        }
+      }
       final journalId = await txn.insert('journal_entries', {
         'entry_date': dateText,
         'description': description,
@@ -4527,6 +4603,24 @@ class DatabaseHelper {
           'is_posted': true,
         },
       );
+      if (correction != null) {
+        await _recordAuditTx(
+          txn,
+          action: 'JOURNAL_ENTRY_CORRECTED',
+          entityType: 'journal_entry',
+          entityId: correction,
+          amountMinor: debitCents,
+          details: {
+            'reversal_id': reversal,
+            'replacement_id': journalId,
+            'reason': reason,
+            'entry_date': dateText,
+          },
+        );
+      }
+      if (revision != PermissionRuntime.authorizationRevision.value) {
+        throw StateError('تغيرت جلسة المستخدم');
+      }
       return journalId;
     });
   }

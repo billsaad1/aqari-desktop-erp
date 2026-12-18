@@ -1,4 +1,5 @@
 import 'dart:typed_data';
+import '../../database/database_helper.dart';
 import 'package:flutter/material.dart';
 import '../../core/app_theme.dart';
 import 'package:provider/provider.dart';
@@ -80,7 +81,86 @@ class _JournalEntryScreenState extends State<JournalEntryScreen> {
     }
   }
 
-  Future<void> _saveEntry() async {
+  Future<void> _correct() async {
+    final revision = PermissionRuntime.authorizationRevision.value;
+    String number = '', reason = '';
+    final proceed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('استخدام القيد الحالي بديلاً'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              onChanged: (v) => number = v,
+              decoration: const InputDecoration(
+                labelText: 'رقم القيد اليدوي الأصلي',
+              ),
+            ),
+            TextField(
+              onChanged: (v) => reason = v,
+              decoration: const InputDecoration(labelText: 'سبب التصحيح'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('إلغاء'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('مراجعة'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || proceed != true) return;
+    try {
+      final id = int.tryParse(number.trim());
+      if (id == null || reason.trim().isEmpty) {
+        throw ArgumentError('أدخل رقم القيد والسبب');
+      }
+      final original = await DatabaseHelper.instance.manualCorrectionPreview(
+        id,
+      );
+      if (!mounted || revision != PermissionRuntime.authorizationRevision.value) {
+        return;
+      }
+      final confirm = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text('عكس القيد #$id وترحيل البديل؟'),
+          content: Text(
+            "${original['day']} • ${original['description']} • ${((original['amount_minor'] as int) / 100).toStringAsFixed(2)}\nالبديل: ${_descController.text} • ${totalDebit.toStringAsFixed(2)}",
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('إلغاء'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('تأكيد التصحيح'),
+            ),
+          ],
+        ),
+      );
+      if (mounted &&
+          confirm == true &&
+          revision == PermissionRuntime.authorizationRevision.value) {
+        await _saveEntry(corrects: id, reason: reason);
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('$e')));
+      }
+    }
+  }
+
+  Future<void> _saveEntry({int? corrects, String? reason}) async {
     if (_isSaving || !isValidEntry) return;
     if (lines.any((line) => line.accountId == null)) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -103,6 +183,7 @@ class _JournalEntryScreenState extends State<JournalEntryScreen> {
         )
         .toList();
     final header = {
+      if (corrects != null) ...{"corrects": corrects, "reason": reason},
       'entry_date': savedDate,
       'description': savedDescription,
       'is_posted': 1,
@@ -246,9 +327,32 @@ class _JournalEntryScreenState extends State<JournalEntryScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const Text(
-                    'قيد يومية يدوي',
-                    style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
+                  Row(
+                    children: [
+                      const Expanded(
+                        child: Text(
+                          'قيد يومية يدوي',
+                          style: TextStyle(
+                            fontSize: 24,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                      if (PermissionRuntime.allows(
+                            'accounting',
+                            AppPermissionAction.edit,
+                          ) &&
+                          PermissionRuntime.allows(
+                            'accounting',
+                            AppPermissionAction.post,
+                          ))
+                        TextButton(
+                          onPressed: isValidEntry && !_isSaving
+                              ? _correct
+                              : null,
+                          child: const Text('تصحيح قيد سابق'),
+                        ),
+                    ],
                   ),
                   const SizedBox(height: 24),
                   // Header
