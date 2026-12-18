@@ -313,11 +313,20 @@ class _TreasuryScreenState extends State<TreasuryScreen> {
                   event['amount_minor'],
         )
         .toList();
+    final diff = bank
+        ? 0
+        : (event['amount_minor'] as int) - (event['book_minor'] as int);
+    final offsets = diff == 0
+        ? <TreasuryRow>[]
+        : await db.countOffsets(diff > 0);
+    if (!mounted || token != generation) return;
     final selected = await showDialog<int>(
       context: context,
       builder: (ctx) => SimpleDialog(
         title: Text(
-          bank ? 'اختر حركة الأستاذ المطابقة' : 'اعتماد الجرد دون قيد تسوية',
+          bank
+              ? 'اختر حركة الأستاذ المطابقة'
+              : 'اعتماد الجرد • فرق ${cash(diff)}',
         ),
         children: [
           if (bank && options.isEmpty)
@@ -339,9 +348,26 @@ class _TreasuryScreenState extends State<TreasuryScreen> {
             SimpleDialogOption(
               onPressed: () => Navigator.pop(ctx, 0),
               child: Text(
-                "تأكيد الجرد • الفرق ${cash((event['amount_minor'] as int) - (event['book_minor'] as int))}",
+                "اعتماد دون ترحيل • الفرق ${cash((event['amount_minor'] as int) - (event['book_minor'] as int))}",
               ),
             ),
+          if (offsets.isNotEmpty) ...[
+            Padding(
+              padding: const EdgeInsets.all(14),
+              child: Text(
+                diff > 0
+                    ? 'ترحيل الزيادة كإيراد فقط إذا كانت مستحقة للمكتب'
+                    : 'ترحيل العجز كمصروف فقط إذا تحمله المكتب',
+              ),
+            ),
+            for (final a in offsets)
+              SimpleDialogOption(
+                onPressed: () => Navigator.pop(ctx, a['id'] as int),
+                child: Text(
+                  "تسوية ${cash(diff.abs())} • ${a['code']} — ${a['name']}",
+                ),
+              ),
+          ],
           SimpleDialogOption(
             onPressed: () => Navigator.pop(ctx),
             child: const Text('إلغاء'),
@@ -350,9 +376,33 @@ class _TreasuryScreenState extends State<TreasuryScreen> {
       ),
     );
     if (selected == null || !mounted || token != generation) return;
+    if (!bank && selected != 0) {
+      final offset = offsets.singleWhere((a) => a['id'] == selected);
+      final confirm = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('تأكيد اعتماد الجرد وترحيل الفرق'),
+          content: Text(
+            "${event['account']} • ${cash(diff)} • ${offset['code']} — ${offset['name']}",
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('إلغاء'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('اعتماد وترحيل'),
+            ),
+          ],
+        ),
+      );
+      if (confirm != true || !mounted || token != generation) return;
+    }
     await db.approveTreasuryEvent(
       event['id'] as int,
       line: bank ? selected : null,
+      offset: !bank && selected != 0 ? selected : null,
     );
     if (mounted && token == generation) await load();
   });

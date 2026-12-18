@@ -173,9 +173,19 @@ extension Treasury on DatabaseHelper {
     },
   );
 
+  Future<List<TreasuryRow>> countOffsets(bool surplus) => _treasuryTx(
+    AppPermissionAction.post,
+    (tx, actor) => tx.rawQuery(
+      """SELECT id,code,name FROM accounts a WHERE account_type=? AND parent_id IS NOT NULL
+    AND NOT EXISTS(SELECT 1 FROM accounts c WHERE c.parent_id=a.id) ORDER BY code""",
+      [surplus ? 'Revenue' : 'Expense'],
+    ),
+  );
+
   Future<void> approveTreasuryEvent(
     int event, {
     int? line,
+    int? offset,
   }) => _treasuryTx(AppPermissionAction.post, (tx, actor) async {
     final rows = await tx.query(
       'treasury_events',
@@ -205,6 +215,58 @@ extension Treasury on DatabaseHelper {
         r['book_minor'] != await _book(tx, account, date)) {
       throw StateError('تغير الرصيد الدفتري، أعد الجرد بمرجع جديد');
     }
+    int? adjustment;
+    if (offset != null) {
+      if (r['kind'] != 'count') throw ArgumentError('حساب التسوية للجرد فقط');
+      final difference = (r['amount_minor'] as int) - (r['book_minor'] as int);
+      if (difference == 0 || difference.abs() > 99999999999999) {
+        throw StateError('فرق الجرد غير صالح للتسوية');
+      }
+      final surplus = difference > 0;
+      await _requireLeafAccountTx(tx, offset);
+      if ((await tx.rawQuery(
+        'SELECT id FROM accounts WHERE id=? AND parent_id IS NOT NULL AND account_type=?',
+        [offset, surplus ? 'Revenue' : 'Expense'],
+      )).isEmpty) {
+        throw StateError('راجع نوع حساب تسوية الجرد');
+      }
+      final description =
+          "تسوية ${surplus ? 'زيادة' : 'عجز'} جرد #$event • ${r['reference']}";
+      adjustment = await tx.insert('journal_entries', {
+        'entry_date': date,
+        'description': description,
+        'is_posted': 1,
+      });
+      for (final id in [account, offset]) {
+        final debit = (id == account) == surplus ? difference.abs() / 100 : 0.0;
+        final credit = (id == account) != surplus
+            ? difference.abs() / 100
+            : 0.0;
+        await tx.insert('journal_lines', {
+          'journal_entry_id': adjustment,
+          'account_id': id,
+          'debit': debit,
+          'credit': credit,
+          'description': description,
+        });
+        await _updateBalanceTx(tx, id, debit, credit);
+      }
+      if (await _book(tx, account, date) != r['amount_minor']) {
+        throw StateError('لم يتطابق الرصيد بعد التسوية');
+      }
+      await _recordAuditTx(
+        tx,
+        action: 'CASH_COUNT_SETTLED',
+        entityType: 'journal_entry',
+        entityId: adjustment,
+        amountMinor: difference.abs(),
+        details: {
+          'event': event,
+          'difference_minor': difference,
+          'offset': offset,
+        },
+      );
+    }
     await tx.update(
       'treasury_events',
       {'approved_by': actor, 'matched_line_id': line},
@@ -216,7 +278,11 @@ extension Treasury on DatabaseHelper {
       action: 'TREASURY_EVENT_APPROVED',
       entityType: 'treasury_event',
       entityId: event,
-      details: {'line': line, 'created_by': r['created_by']},
+      details: {
+        'adjustment_journal_id': adjustment,
+        'line': line,
+        'created_by': r['created_by'],
+      },
     );
   });
 
@@ -268,7 +334,7 @@ extension Treasury on DatabaseHelper {
         COALESCE(v.voucher_type,CASE WHEN tr.id IS NOT NULL THEN 'تحويل داخلي' ELSE 'قيد' END) operation,
         m.id matched,COALESCE(u.full_name,(SELECT actor_name FROM audit_logs al
           WHERE ((al.entity_type='voucher' AND al.entity_id=v.id) OR (al.entity_type='journal_entry' AND al.entity_id=j.id))
-          AND al.action LIKE '%POSTED' ORDER BY al.id LIMIT 1)) actor
+          AND (al.action LIKE '%POSTED' OR al.action='CASH_COUNT_SETTLED') ORDER BY al.id LIMIT 1)) actor
         FROM journal_lines l JOIN journal_entries j ON j.id=l.journal_entry_id JOIN accounts a ON a.id=l.account_id
         LEFT JOIN vouchers v ON v.id=(SELECT MIN(v2.id) FROM vouchers v2 WHERE v2.journal_entry_id=j.id HAVING COUNT(*)=1)
         LEFT JOIN locations loc ON loc.voucher_id=v.id LEFT JOIN tenants t ON t.id=v.tenant_id
