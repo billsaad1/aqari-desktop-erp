@@ -9514,6 +9514,19 @@ class DatabaseHelper {
           correctionDate.compareTo(sourceVoucherDate) < 0) {
         throw StateError('بيانات سند القبض الأصلي أو تاريخ التصحيح غير صالح');
       }
+      final postingDay = source['entry_date']?.toString().split(RegExp('[T ]')).first ?? '';
+      if (!_isIsoCalendarDate(postingDay) || correctionDate.compareTo(postingDay) < 0) {
+        throw StateError('لا يجوز أن يسبق التصحيح تاريخ ترحيل القيد الأصلي');
+      }
+      final matched = await txn.rawQuery(
+        '''SELECT 1 FROM treasury_events e
+          JOIN journal_lines l ON l.id=e.matched_line_id
+          WHERE l.journal_entry_id=? LIMIT 1''',
+        [sourceJournalId],
+      );
+      if (matched.isNotEmpty) {
+        throw StateError('لا يمكن عكس سند مرتبط بمطابقة بنكية معتمدة');
+      }
       final existingCorrection = await txn.query(
         'tenant_receipt_corrections',
         columns: ['id'],

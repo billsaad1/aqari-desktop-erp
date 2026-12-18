@@ -155,6 +155,62 @@ void main() {
     };
   }
 
+  test('approved bank match prevents tenant receipt reversal', () async {
+    final f = await createReceiptFixture();
+    final db = await helper.database;
+    final account = f['cash_account_id'] as int;
+    const day = '2026-02-10';
+    final line =
+        (await helper.treasuryStatement(
+              day,
+              day,
+              account: account,
+            )).lines.single['id']
+            as int;
+    final event = await helper.recordTreasuryEvent(
+      kind: 'bank',
+      account: account,
+      date: day,
+      reference: 'TENANT-MATCH',
+      amountMinor: 10000,
+    );
+    final reviewer = await db.insert('users', {
+      'username': 'reviewer',
+      'password_hash': 'fixture',
+      'full_name': 'مراجع',
+      'role': 'SuperAdmin',
+    });
+    PermissionRuntime.activate(
+      userId: reviewer,
+      role: 'SuperAdmin',
+      permissionRows: const [],
+    );
+    await helper.approveTreasuryEvent(event, line: line);
+    await expectLater(
+      helper.correctTenantReceiptVoucher(
+        sourceVoucherId: f['source_voucher_id'] as int,
+        replacementInstallmentId: f['replacement_installment_id'] as int,
+        correctedAmount: 75,
+        correctionDate: '2026-05-01',
+        description: 'بديل',
+        reason: 'تصحيح',
+      ),
+      throwsA(
+        isA<StateError>().having(
+          (e) => e.message,
+          'reason',
+          contains('مطابقة بنكية'),
+        ),
+      ),
+    );
+    expect(await db.query('vouchers'), hasLength(1));
+    expect(await db.query('journal_entries'), hasLength(1));
+    expect(await db.query('tenant_receipt_corrections'), isEmpty);
+    final after = await helper.treasuryStatement(day, day, account: account);
+    expect(after.lines.single['matched'], event);
+    expect(after.closing, 10000);
+  });
+
   test(
     'split replacement validates totals and each balance, then reverses once',
     () async {
