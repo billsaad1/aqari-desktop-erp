@@ -1,3 +1,5 @@
+import '../general_accounting/owner_settlement_screen.dart';
+import '../general_accounting/general_voucher_screen.dart';
 import 'package:flutter/material.dart';
 import '../../core/erp_data_table.dart';
 import 'package:intl/intl.dart';
@@ -11,6 +13,14 @@ import '../../models/tenant_receipt_payment_method.dart';
 class VoucherHistoryScreen extends StatefulWidget {
   const VoucherHistoryScreen({super.key});
 
+  static Future<void> showDetails(BuildContext context, int id) {
+    PermissionRuntime.require('voucher_history', AppPermissionAction.view);
+    return showDialog<void>(
+      context: context,
+      builder: (_) => _VoucherDetailsDialog(voucherId: id),
+    );
+  }
+
   @override
   State<VoucherHistoryScreen> createState() => _VoucherHistoryScreenState();
 }
@@ -20,10 +30,14 @@ class _VoucherHistoryScreenState extends State<VoucherHistoryScreen> {
     'الكل',
     'قبض عام',
     'صرف عام',
+    'عكس قبض عام',
+    'عكس صرف عام',
+    'رد مستأجر',
     'قبض مستأجر',
     'عكس قبض مستأجر',
     'صرف مستأجر',
     'صرف مستحقات مالك',
+    'عكس صرف مستحقات مالك',
   ];
 
   final _searchController = TextEditingController();
@@ -213,8 +227,9 @@ class _VoucherHistoryScreenState extends State<VoucherHistoryScreen> {
                     separatorBuilder: (_, _) => const SizedBox(height: 4),
                     itemBuilder: (context, index) {
                       final voucher = vouchers[index];
-                      final isCorrectionReversal =
-                          voucher['voucher_type'] == 'عكس قبض مستأجر';
+                      final isCorrectionReversal = voucher['voucher_type']
+                          .toString()
+                          .startsWith('عكس ');
                       final isReceipt =
                           !isCorrectionReversal &&
                           (voucher['voucher_type'] as String).contains('قبض');
@@ -336,8 +351,13 @@ class _VoucherDetailsDialogState extends State<_VoucherDetailsDialog> {
         ),
       );
       final voucherType = voucher['voucher_type']?.toString() ?? '';
-      final isGeneralVoucher = voucherType.contains('عام');
-      final partyName = voucher['party_name']?.toString().trim() ?? '';
+      final storedParty = voucher['stored_party_name']?.toString().trim() ?? '';
+      // Older general vouchers copied the description into the party field.
+      final partyName = voucherType.contains('عام')
+          ? (storedParty == voucher['description']?.toString().trim()
+                ? ''
+                : storedParty)
+          : voucher['party_name']?.toString().trim() ?? '';
       final currentTenantName =
           voucher['current_tenant_name']?.toString().trim() ?? '';
       final isTenantReceipt = voucherType == 'قبض مستأجر';
@@ -357,7 +377,7 @@ class _VoucherDetailsDialogState extends State<_VoucherDetailsDialog> {
         date: voucher['voucher_date'].toString(),
         targetName: isTenantReceipt
             ? (receiptTenantName.isEmpty ? null : receiptTenantName)
-            : isGeneralVoucher || partyName.isEmpty
+            : partyName.isEmpty
             ? null
             : partyName,
         amount: (voucher['amount'] as num).toDouble(),
@@ -391,7 +411,10 @@ class _VoucherDetailsDialogState extends State<_VoucherDetailsDialog> {
     }
   }
 
-  Future<void> _correctReceiptDescription(String currentDescription) async {
+  Future<void> _correctReceiptDescription(
+    String currentDescription, {
+    bool general = false,
+  }) async {
     if (_isWorking) return;
     final descriptionController = TextEditingController(
       text: currentDescription,
@@ -401,7 +424,7 @@ class _VoucherDetailsDialogState extends State<_VoucherDetailsDialog> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('تصحيح بيان سند القبض'),
+        title: const Text('تصحيح بيان السند'),
         content: SizedBox(
           width: 480,
           child: Form(
@@ -474,11 +497,19 @@ class _VoucherDetailsDialogState extends State<_VoucherDetailsDialog> {
 
     setState(() => _isWorking = true);
     try {
-      await DatabaseHelper.instance.correctTenantReceiptVoucherDescription(
-        voucherId: widget.voucherId,
-        newDescription: descriptionController.text,
-        reason: reasonController.text,
-      );
+      if (general) {
+        await DatabaseHelper.instance.correctGeneralVoucherDescription(
+          voucherId: widget.voucherId,
+          newDescription: descriptionController.text,
+          reason: reasonController.text,
+        );
+      } else {
+        await DatabaseHelper.instance.correctTenantReceiptVoucherDescription(
+          voucherId: widget.voucherId,
+          newDescription: descriptionController.text,
+          reason: reasonController.text,
+        );
+      }
       await _loadDetails();
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -550,7 +581,9 @@ class _VoucherDetailsDialogState extends State<_VoucherDetailsDialog> {
         ? originalInstallmentId
         : (candidates.first['installment_id'] as num).toInt();
     var confirmsActualAmount = false;
-    final correctionDate = DateFormat('yyyy-MM-dd').format(DateTime.now());
+    var split = false;
+    final portions = <int, int>{};
+    var correctionDate = DateFormat('yyyy-MM-dd').format(DateTime.now());
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
@@ -585,33 +618,113 @@ class _VoucherDetailsDialogState extends State<_VoucherDetailsDialog> {
                       },
                     ),
                     const SizedBox(height: 12),
-                    DropdownButtonFormField<int>(
-                      initialValue: selectedInstallmentId,
-                      isExpanded: true,
-                      decoration: const InputDecoration(
-                        labelText: 'القسط / العقار / الوحدة الصحيح',
-                        border: OutlineInputBorder(),
-                      ),
-                      items: candidates.map((row) {
-                        final id = (row['installment_id'] as num).toInt();
-                        final remaining =
-                            (row['remaining_after_reversal'] as num?)
-                                ?.toDouble() ??
-                            0;
-                        return DropdownMenuItem<int>(
-                          value: id,
-                          child: Text(
-                            'العقار ${row['property_name']} — الوحدة ${row['unit_number']} — العقد ${row['contract_id']} — القسط $id (${row['due_date']}) — المتاح ${NumberFormat('#,##0.00').format(remaining)}',
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        );
-                      }).toList(),
-                      onChanged: (value) =>
-                          setDialogState(() => selectedInstallmentId = value),
-                      validator: (value) =>
-                          value == null ? 'اختر القسط الصحيح' : null,
+                    SwitchListTile(
+                      title: const Text('توزيع المبلغ على عدة أقساط'),
+                      value: split,
+                      onChanged: (value) => setDialogState(() {
+                        split = value;
+                        portions.clear();
+                        confirmsActualAmount = false;
+                      }),
                     ),
+                    if (split) ...[
+                      for (final row in candidates)
+                        TextFormField(
+                          key: ValueKey(row['installment_id']),
+                          decoration: InputDecoration(
+                            labelText:
+                                '${row['property_name']} • وحدة ${row['unit_number']} • عقد ${row['contract_id']} • ${row['due_date']}',
+                            helperText:
+                                'القسط ${row['installment_id']} • المتاح ${row['remaining_after_reversal']}',
+                          ),
+                          validator: (value) {
+                            final text = value?.trim() ?? '';
+                            if (text.isEmpty) return null;
+                            if (!RegExp(
+                              r'^[0-9]+([.][0-9]{1,2})?$',
+                            ).hasMatch(text)) {
+                              return 'أدخل مبلغًا بمنزلتين عشريتين كحد أقصى';
+                            }
+                            final amount = double.tryParse(text);
+                            if (amount == null ||
+                                amount <= 0 ||
+                                amount >
+                                    (row['remaining_after_reversal'] as num)) {
+                              return 'المبلغ خارج الرصيد المتاح';
+                            }
+                            return null;
+                          },
+                          onChanged: (value) => setDialogState(() {
+                            final id = row['installment_id'] as int;
+                            final amount = double.tryParse(value.trim());
+                            portions.remove(id);
+                            if (amount != null &&
+                                amount.isFinite &&
+                                amount > 0 &&
+                                amount <=
+                                    (row['remaining_after_reversal'] as num)) {
+                              portions[id] = (amount * 100).round();
+                            }
+                            confirmsActualAmount = false;
+                          }),
+                        ),
+                      FormField<int>(
+                        validator: (_) {
+                          final total = double.tryParse(
+                            amountController.text.trim().replaceAll(',', ''),
+                          );
+                          if (total == null ||
+                              !total.isFinite ||
+                              portions.length < 2 ||
+                              portions.values.fold<int>(0, (a, b) => a + b) !=
+                                  (total * 100).round()) {
+                            return 'وزع كامل المبلغ على قسطين على الأقل';
+                          }
+                          return null;
+                        },
+                        builder: (field) => Column(
+                          children: [
+                            Text(
+                              'إجمالي التخصيص: ${(portions.values.fold<int>(0, (a, b) => a + b) / 100).toStringAsFixed(2)}',
+                            ),
+                            if (field.hasError)
+                              Text(
+                                field.errorText!,
+                                style: TextStyle(
+                                  color: Theme.of(context).colorScheme.error,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ] else
+                      DropdownButtonFormField<int>(
+                        initialValue: selectedInstallmentId,
+                        isExpanded: true,
+                        decoration: const InputDecoration(
+                          labelText: 'القسط / العقار / الوحدة الصحيح',
+                          border: OutlineInputBorder(),
+                        ),
+                        items: candidates.map((row) {
+                          final id = (row['installment_id'] as num).toInt();
+                          final remaining =
+                              (row['remaining_after_reversal'] as num?)
+                                  ?.toDouble() ??
+                              0;
+                          return DropdownMenuItem<int>(
+                            value: id,
+                            child: Text(
+                              'العقار ${row['property_name']} — الوحدة ${row['unit_number']} — العقد ${row['contract_id']} — القسط $id (${row['due_date']}) — المتاح ${NumberFormat('#,##0.00').format(remaining)}',
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          );
+                        }).toList(),
+                        onChanged: (value) =>
+                            setDialogState(() => selectedInstallmentId = value),
+                        validator: (value) =>
+                            value == null ? 'اختر القسط الصحيح' : null,
+                      ),
                     const SizedBox(height: 12),
                     TextFormField(
                       controller: descriptionController,
@@ -642,7 +755,26 @@ class _VoucherDetailsDialogState extends State<_VoucherDetailsDialog> {
                     ),
                     Align(
                       alignment: AlignmentDirectional.centerStart,
-                      child: Text('تاريخ القيدين: $correctionDate'),
+                      child: TextButton.icon(
+                        icon: const Icon(Icons.date_range),
+                        label: Text('تاريخ القيدين: $correctionDate'),
+                        onPressed: () async {
+                          final date = await showDatePicker(
+                            context: context,
+                            initialDate: DateTime.parse(correctionDate),
+                            firstDate: DateTime(1900),
+                            lastDate: DateTime.now(),
+                          );
+                          if (date != null && context.mounted) {
+                            setDialogState(() {
+                              correctionDate = DateFormat(
+                                'yyyy-MM-dd',
+                              ).format(date);
+                              confirmsActualAmount = false;
+                            });
+                          }
+                        },
+                      ),
                     ),
                     CheckboxListTile(
                       contentPadding: EdgeInsets.zero,
@@ -697,7 +829,8 @@ class _VoucherDetailsDialogState extends State<_VoucherDetailsDialog> {
       final replacementVoucherId = await DatabaseHelper.instance
           .correctTenantReceiptVoucher(
             sourceVoucherId: widget.voucherId,
-            replacementInstallmentId: selectedInstallmentId!,
+            replacementInstallmentId: split ? null : selectedInstallmentId!,
+            replacementAllocationsMinor: split ? portions : null,
             correctedAmount: correctedAmount,
             correctionDate: correctionDate,
             description: descriptionController.text,
@@ -794,6 +927,13 @@ class _VoucherDetailsDialogState extends State<_VoucherDetailsDialog> {
         voucher?['voucher_type'] == 'قبض مستأجر' &&
         !hasReceiptCorrection &&
         PermissionRuntime.allows('tenant_financial', AppPermissionAction.edit);
+    final canCorrectGeneralDescription =
+        const ['قبض عام', 'صرف عام'].contains(voucher?['voucher_type']) &&
+        _data?['owner_settlement'] == null &&
+        !((_data?['general_corrections'] as List?) ?? []).any(
+          (link) => link['source'] == widget.voucherId,
+        ) &&
+        PermissionRuntime.allows('accounting', AppPermissionAction.edit);
     final canCorrectAmount =
         canCorrectDescription &&
         PermissionRuntime.allows('tenant_financial', AppPermissionAction.post);
@@ -843,6 +983,80 @@ class _VoucherDetailsDialogState extends State<_VoucherDetailsDialog> {
                 spacing: 8,
                 runSpacing: 8,
                 children: [
+                  if (_data?['owner_settlement'] != null &&
+                      !((_data?['general_corrections'] as List?) ?? []).any(
+                        (link) => link['source'] == widget.voucherId,
+                      ) &&
+                      PermissionRuntime.allows(
+                        'accounting',
+                        AppPermissionAction.edit,
+                      ) &&
+                      PermissionRuntime.allows(
+                        'accounting',
+                        AppPermissionAction.post,
+                      ))
+                    OutlinedButton.icon(
+                      icon: const Icon(Icons.currency_exchange),
+                      label: const Text('تصحيح سداد المالك'),
+                      onPressed: _isWorking
+                          ? null
+                          : () async {
+                              final source = Map<String, dynamic>.from(
+                                _data!['owner_settlement'] as Map,
+                              )..['voucher_id'] = widget.voucherId;
+                              final result = await Navigator.of(context)
+                                  .push<int>(
+                                    MaterialPageRoute(
+                                      builder: (_) => Scaffold(
+                                        appBar: AppBar(
+                                          title: const Text(
+                                            'تصحيح تسوية المالك',
+                                          ),
+                                        ),
+                                        body: OwnerSettlementScreen(
+                                          correction: source,
+                                        ),
+                                      ),
+                                    ),
+                                  );
+                              if (mounted && result != null) {
+                                await _loadDetails();
+                              }
+                            },
+                    ),
+                  if (canCorrectGeneralDescription &&
+                      PermissionRuntime.allows(
+                        'accounting',
+                        AppPermissionAction.post,
+                      ) &&
+                      (_data!['journal_lines'] as List).length >= 2)
+                    OutlinedButton.icon(
+                      icon: const Icon(Icons.currency_exchange),
+                      label: const Text('عكس وإصدار بديل'),
+                      onPressed: _isWorking
+                          ? null
+                          : () async {
+                              final result = await Navigator.of(context)
+                                  .push<int>(
+                                    MaterialPageRoute(
+                                      builder: (_) => Scaffold(
+                                        appBar: AppBar(
+                                          title: const Text('تصحيح سند مرحّل'),
+                                        ),
+                                        body: GeneralVoucherScreen(
+                                          voucherType:
+                                              voucher!['voucher_type']
+                                                  as String,
+                                          source: _data,
+                                        ),
+                                      ),
+                                    ),
+                                  );
+                              if (mounted && result != null) {
+                                await _loadDetails();
+                              }
+                            },
+                    ),
                   if (canCorrectAmount)
                     OutlinedButton.icon(
                       onPressed: _isWorking
@@ -851,12 +1065,13 @@ class _VoucherDetailsDialogState extends State<_VoucherDetailsDialog> {
                       icon: const Icon(Icons.currency_exchange),
                       label: const Text('تصحيح المبلغ / القسط'),
                     ),
-                  if (canCorrectDescription)
+                  if (canCorrectDescription || canCorrectGeneralDescription)
                     OutlinedButton.icon(
                       onPressed: _isWorking
                           ? null
                           : () => _correctReceiptDescription(
                               voucher?['description']?.toString() ?? '',
+                              general: canCorrectGeneralDescription,
                             ),
                       icon: const Icon(Icons.edit_note),
                       label: const Text('تعديل البيان'),
@@ -951,6 +1166,15 @@ class _VoucherDetailsDialogState extends State<_VoucherDetailsDialog> {
     final paymentReference = voucher['payment_reference']?.toString().trim();
     final paymentBankName = voucher['payment_bank_name']?.toString().trim();
     final detailTiles = <Widget>[
+      for (final link in (_data!['general_corrections'] as List?) ?? [])
+        _detailTile(
+          link['source'] == widget.voucherId
+              ? 'مصحح'
+              : link['reversal'] == widget.voucherId
+              ? 'عكس محاسبي'
+              : 'بديل',
+          "الأصل ${link['source']} • العكس ${link['reversal']} • البديل ${link['replacement']} • ${link['reason']}",
+        ),
       _detailTile('نوع السند', 'سند ${voucher['voucher_type']}'),
       _detailTile('التاريخ', voucher['voucher_date'].toString()),
       _detailTile('الطرف / المستأجر', voucher['party_name']?.toString() ?? '—'),
@@ -959,7 +1183,10 @@ class _VoucherDetailsDialogState extends State<_VoucherDetailsDialog> {
         '${NumberFormat('#,##0.00').format(amount)} $_currency',
       ),
       if (isReceipt)
-        _detailTile('طريقة القبض', receiptPaymentLabel ?? 'غير مسجلة في هذا السند'),
+        _detailTile(
+          'طريقة القبض',
+          receiptPaymentLabel ?? 'غير مسجلة في هذا السند',
+        ),
       if (isReceipt && (paymentReference?.isNotEmpty ?? false))
         _detailTile('رقم الشيك / مرجع الحوالة', paymentReference!),
       if (isReceipt && (paymentBankName?.isNotEmpty ?? false))

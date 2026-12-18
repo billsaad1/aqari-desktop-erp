@@ -1,4 +1,7 @@
 import 'dart:async';
+import 'dart:typed_data';
+import 'package:crypto/crypto.dart' show sha256;
+import 'package:image/image.dart' as img;
 import 'dart:convert';
 import 'dart:math' as math;
 import 'package:flutter/foundation.dart' show visibleForTesting;
@@ -37,11 +40,16 @@ import 'property_sale_schema.dart';
 import 'tenant_receipt_correction_schema.dart';
 import '../models/tenant_receipt_payment_method.dart';
 
+part 'treasury.dart';
+part 'general_correction.dart';
+part 'property_operations.dart';
+part 'unit_financial_statement.dart';
+
 class DatabaseHelper {
   static final DatabaseHelper instance = DatabaseHelper._init();
   static Database? _database;
   static Future<Database>? _databaseOpening;
-  static const int _schemaVersion = 36;
+  static const int _schemaVersion = 40;
   static const int _maxFailedLoginAttempts = 5;
   static const Duration _loginLockoutDuration = Duration(minutes: 15);
   @visibleForTesting
@@ -318,6 +326,7 @@ class DatabaseHelper {
           }
         }
         await _validateOpenDatabase(candidate, requireCurrentSchema: true);
+        await _verifyDocumentDigests(candidate);
       } finally {
         await candidate.close();
       }
@@ -438,6 +447,7 @@ class DatabaseHelper {
         await _validateOpenDatabase(candidate, requireCurrentSchema: true);
       }
       if (requireSmsSecretsRemoved) {
+        if(version>=39) await _verifyDocumentDigests(candidate);
         final smsRows = await candidate.query(
           'sms_settings',
           columns: ['api_key', 'api_key_secret_id'],
@@ -479,7 +489,11 @@ class DatabaseHelper {
     if (version != _schemaVersion) {
       throw StateError('إصدار مخطط قاعدة البيانات غير متوقع: $version');
     }
-    const requiredColumns = <String, List<String>>{
+    final requiredColumns = <String, List<String>>{
+      'general_corrections':['source','reversal','replacement','actor','reason','created_at'],
+      'archived_documents':[for(final target in DocumentTarget.values)target.column,'id','content','digest','title','format','category','created_by','created_at'],
+      'maintenance_jobs':['problem','priority','contractor','responsible','parts','created_at','closed_at','id','property_id','unit_id','tenant_id','status','estimated_minor','actual_minor','expense_voucher_id','created_by','approved_by','closed_by'],
+      'treasury_events':['id','kind','account_id','reference','event_date','amount_minor','book_minor','journal_id','matched_line_id','created_by','approved_by'],
       'company_info': [
         'id',
         'name_ar',
@@ -902,6 +916,8 @@ class DatabaseHelper {
       "SELECT name FROM sqlite_master WHERE type = 'trigger'",
     )).map((row) => row['name']?.toString()).toSet();
     const requiredTriggers = [
+      'document_no_UPDATE','document_no_DELETE',
+      'general_correction_no_UPDATE','general_correction_no_DELETE',
       'units_unique_number_insert',
       'units_unique_number_update',
       'collection_allocations_voucher_valid',
@@ -1786,6 +1802,12 @@ class DatabaseHelper {
       );
       await _ensureColumn(db, 'vouchers', 'payment_reference', 'TEXT');
       await _ensureColumn(db, 'vouchers', 'payment_bank_name', 'TEXT');
+    }
+    if (oldVersion < 40) await _installGeneralCorrections(db);
+    if (oldVersion < 39) await _installOperations(db);
+    if (oldVersion < 38) await _installTreasury(db);
+    if (oldVersion < 37) {
+      await DatabaseIntegrityMigrations.installUnitLookupIndex(db);
     }
   }
 
@@ -2840,6 +2862,7 @@ class DatabaseHelper {
       )
     ''');
     await DatabaseIntegrityMigrations.installUnitNumberGuards(db);
+    await DatabaseIntegrityMigrations.installUnitLookupIndex(db);
 
     // 7. Tenants and Contracts
     await db.execute('''
@@ -3021,6 +3044,9 @@ class DatabaseHelper {
       )
     ''');
 
+    await _installGeneralCorrections(db);
+    await _installOperations(db);
+    await _installTreasury(db);
     await _createRefundSchema(db);
     await TenantReceiptCorrectionSchema.install(db);
     await CreditNoteSchema.installGuards(db);
@@ -4245,8 +4271,9 @@ class DatabaseHelper {
       if (parentValue == null) {
         accountType = account['account_type']?.toString() ?? '';
         final rootCode = _accountTypeRootCodes[accountType];
-        if (rootCode == null)
+        if (rootCode == null) {
           throw ArgumentError('نوع الحساب الرئيسي غير صالح');
+        }
         final existingType = await txn.query(
           'accounts',
           columns: ['id'],
@@ -4286,8 +4313,9 @@ class DatabaseHelper {
         whereArgs: [code],
         limit: 1,
       );
-      if (codeCollision.isNotEmpty)
+      if (codeCollision.isNotEmpty) {
         throw StateError('رمز الحساب مستخدم بالفعل');
+      }
 
       final id = await txn.insert('accounts', {
         'code': code,
@@ -4402,6 +4430,28 @@ class DatabaseHelper {
   }
 
   // Journal Entries with Transactions
+  Future<Map<String, Object?>> manualCorrectionPreview(int id) => _treasuryTx(
+    AppPermissionAction.edit,
+    (tx, actor) => _manualSource(tx, id),
+  );
+
+  Future<Map<String, Object?>> _manualSource(Transaction tx, int id) async {
+    final rows = await tx.rawQuery(
+      '''SELECT j.description,substr(j.entry_date,1,10) day,a.amount_minor FROM journal_entries j
+      JOIN audit_logs a ON a.entity_id=j.id AND a.entity_type='journal_entry' AND a.action='JOURNAL_ENTRY_POSTED'
+      WHERE j.id=? AND j.is_posted=1
+      AND NOT EXISTS(SELECT 1 FROM audit_logs h WHERE h.entity_type='journal_entry' AND h.entity_id=j.id AND h.action='JOURNAL_ENTRY_CORRECTED')
+      AND NOT EXISTS(SELECT 1 FROM vouchers WHERE journal_entry_id=j.id)
+      AND NOT EXISTS(SELECT 1 FROM tax_invoices WHERE journal_entry_id=j.id)
+      AND NOT EXISTS(SELECT 1 FROM treasury_events e WHERE e.journal_id=j.id OR e.matched_line_id IN (SELECT id FROM journal_lines WHERE journal_entry_id=j.id))''',
+      [id],
+    );
+    if (rows.length != 1) {
+      throw StateError('القيد ليس يدويًا أو سبق تصحيحه أو تمت مطابقته');
+    }
+    return rows.single;
+  }
+
   Future<int> insertJournalEntryWithLines(
     Map<String, dynamic> header,
     List<Map<String, dynamic>> lines,
@@ -4460,8 +4510,62 @@ class DatabaseHelper {
       );
     }
 
+    final correction = header['corrects'] as int?;
+    final reason = (header['reason'] as String?)?.trim() ?? '';
+    final revision = PermissionRuntime.authorizationRevision.value;
+    if (correction != null) {
+      PermissionRuntime.require('accounting', AppPermissionAction.edit);
+      PermissionRuntime.require('accounting', AppPermissionAction.view);
+      if (reason.isEmpty) throw ArgumentError('سبب التصحيح مطلوب');
+    }
     final db = await instance.database;
     return db.transaction((txn) async {
+      int? reversal;
+      if (correction != null) {
+        final actor = await _verifiedAuditUserId(txn);
+        if (actor == null ||
+            (await txn.rawQuery(
+              'SELECT id FROM users WHERE id=? AND is_active=1',
+              [actor],
+            )).isEmpty) {
+          throw StateError('يلزم مستخدم نشط');
+        }
+        await _treasuryDate(txn, dateText);
+        final original = await _manualSource(txn, correction);
+        if (dateText.compareTo(original['day'] as String) < 0) {
+          throw StateError('تاريخ التصحيح يسبق الأصل');
+        }
+        final rows = await txn.query(
+          'journal_lines',
+          where: 'journal_entry_id=?',
+          whereArgs: [correction],
+        );
+        reversal = await txn.insert('journal_entries', {
+          'entry_date': dateText,
+          'description': 'عكس قيد يدوي #$correction — $reason',
+          'is_posted': 1,
+        });
+        int dr = 0, cr = 0;
+        for (final row in rows) {
+          final d = (row['credit'] as num).toDouble(),
+              c = (row['debit'] as num).toDouble();
+          if (d < 0 || c < 0 || (d > 0) == (c > 0)) {
+            throw StateError('سطر أصلي غير صالح');
+          }
+          dr += (d * 100).round();
+          cr += (c * 100).round();
+          await txn.insert(
+            'journal_lines',
+            {...row}
+              ..remove('id')
+              ..addAll({'journal_entry_id': reversal, 'debit': d, 'credit': c}),
+          );
+          await _updateBalanceTx(txn, row['account_id'] as int, d, c);
+        }
+        if (dr == 0 || dr != cr || dr != original['amount_minor']) {
+          throw StateError('القيد لا يطابق سجل الترحيل');
+        }
+      }
       final journalId = await txn.insert('journal_entries', {
         'entry_date': dateText,
         'description': description,
@@ -4499,6 +4603,24 @@ class DatabaseHelper {
           'is_posted': true,
         },
       );
+      if (correction != null) {
+        await _recordAuditTx(
+          txn,
+          action: 'JOURNAL_ENTRY_CORRECTED',
+          entityType: 'journal_entry',
+          entityId: correction,
+          amountMinor: debitCents,
+          details: {
+            'reversal_id': reversal,
+            'replacement_id': journalId,
+            'reason': reason,
+            'entry_date': dateText,
+          },
+        );
+      }
+      if (revision != PermissionRuntime.authorizationRevision.value) {
+        throw StateError('تغيرت جلسة المستخدم');
+      }
       return journalId;
     });
   }
@@ -4523,8 +4645,11 @@ class DatabaseHelper {
     Map<String, dynamic> voucher,
     int cashAccountId,
     List<Map<String, dynamic>> counterpartLines,
-    String voucherType,
+    String voucherType, {int? correctSource, String? correctionReason}
   ) async {
+    voucher=Map.of(voucher);
+    final revision=PermissionRuntime.authorizationRevision.value;
+    if(correctSource!=null && (voucher['tenant_id']!=null||voucher['id']!=null)) throw ArgumentError('بيانات السند البديل غير صالحة');
     PermissionRuntime.require('accounting', AppPermissionAction.post);
     if (voucherType != 'قبض عام' && voucherType != 'صرف عام') {
       throw ArgumentError('نوع السند غير معروف');
@@ -4635,14 +4760,13 @@ class DatabaseHelper {
       }
       final amount = (voucher['amount'] as num).toDouble();
       final date = voucher['voucher_date'];
+      final reversal=correctSource==null?null:await _reverseGeneral(txn,correctSource,voucherType,date as String,correctionReason?.trim()??'');
       final description =
           (voucher['description'] as String?)?.trim().isNotEmpty == true
           ? (voucher['description'] as String).trim()
           : 'سند $voucherType';
       final partyName = (voucher['party_name'] as String?)?.trim();
-      voucher['party_name'] = partyName?.isNotEmpty == true
-          ? partyName
-          : description;
+      voucher['party_name'] = partyName?.isNotEmpty == true ? partyName : null;
 
       // 1. Insert Journal Entry Header
       final journalHeader = {
@@ -4704,6 +4828,14 @@ class DatabaseHelper {
           'line_count': validatedLines.length,
         },
       );
+      if(correctSource!=null){
+        final actor=await _verifiedAuditUserId(txn);
+        if(actor==null)throw StateError('تعذر تحديد مستخدم التصحيح');
+        final link={'source':correctSource,'reversal':reversal,'replacement':voucherId,'reason':correctionReason!.trim(),'actor':actor};
+        await txn.insert('general_corrections',link);
+        await _recordAuditTx(txn,action:'GENERAL_VOUCHER_CORRECTED',entityType:'voucher',entityId:correctSource,amountMinor:InternalTax.toMinorUnits(amount),details:link);
+      }
+      if(revision!=PermissionRuntime.authorizationRevision.value)throw StateError('تغيرت جلسة المستخدم');
       return voucherId;
     });
   }
@@ -4930,8 +5062,10 @@ class DatabaseHelper {
     required String settlementDate,
     required int cashAccountId,
     required String description,
+    int? correctSource, String? correctionReason,
   }) async {
     PermissionRuntime.require('accounting', AppPermissionAction.post);
+    final revision=PermissionRuntime.authorizationRevision.value;
     final reason = description.trim();
     if (ownerId <= 0 || cashAccountId <= 0 || amountMinor <= 0) {
       throw ArgumentError('اختر المالك وحساب الصندوق وأدخل مبلغًا موجبًا');
@@ -4975,6 +5109,7 @@ class DatabaseHelper {
         throw ArgumentError('اختر حساب صندوق أو بنك تفصيليًا صالحًا');
       }
 
+      final reversal=correctSource==null?null:await _reverseGeneral(txn,correctSource,'صرف مستحقات مالك',date,correctionReason?.trim()??'');
       final ownerBalanceNow = await _postedAccountBalanceMinorTx(
         txn,
         ownerAccountId,
@@ -5086,6 +5221,12 @@ class DatabaseHelper {
           PermissionRuntime.role != actorRole) {
         throw StateError('تغيرت الجلسة أثناء الترحيل؛ أُلغيت العملية');
       }
+      if(correctSource!=null){
+        final link={'source':correctSource,'reversal':reversal,'replacement':voucherId,'reason':correctionReason!.trim(),'actor':actorId};
+        await txn.insert('general_corrections',link);
+        await _recordAuditTx(txn,action:'OWNER_SETTLEMENT_CORRECTED',entityType:'voucher',entityId:correctSource,amountMinor:amountMinor,details:link);
+      }
+      if(revision!=PermissionRuntime.authorizationRevision.value)throw StateError('تغيرت صلاحيات المستخدم');
       return voucherId;
     });
   }
@@ -5165,8 +5306,9 @@ class DatabaseHelper {
       whereArgs: [accountId],
       limit: 1,
     );
-    if (children.isNotEmpty)
+    if (children.isNotEmpty) {
       throw ArgumentError('لا يمكن الترحيل على حساب تجميعي');
+    }
 
     final visited = <int>{accountId};
     var parentId = account['parent_id'] as int?;
@@ -5324,8 +5466,9 @@ class DatabaseHelper {
         where: 'code = ?',
         whereArgs: ['2101'],
       );
-      if (parentResult.isEmpty)
+      if (parentResult.isEmpty) {
         throw Exception('حساب الملاك الرئيسي غير موجود (2101)');
+      }
 
       final parentId = parentResult.first['id'] as int;
       final newCode = await _nextAccountCodeTx(txn, parentId);
@@ -5735,8 +5878,9 @@ class DatabaseHelper {
         where: 'code = ?',
         whereArgs: ['1201'],
       );
-      if (parentResult.isEmpty)
+      if (parentResult.isEmpty) {
         throw Exception('حساب ذمم المستأجرين غير موجود (1201)');
+      }
 
       final parentId = parentResult.first['id'] as int;
       await _repairUnusedLegacyTenantLinksTx(txn, parentId);
@@ -5900,8 +6044,9 @@ class DatabaseHelper {
       whereArgs: [unit['property_id']],
       limit: 1,
     );
-    if (propertyRows.isEmpty)
+    if (propertyRows.isEmpty) {
       throw StateError('العقار المرتبط بالوحدة غير موجود');
+    }
     final property = propertyRows.first;
     final effectiveOwnerId = unit['owner_id'] ?? property['owner_id'];
     if (effectiveOwnerId is! int || effectiveOwnerId <= 0) {
@@ -7194,8 +7339,9 @@ class DatabaseHelper {
         ''',
         [invoiceId],
       );
-      if (invoices.isEmpty)
+      if (invoices.isEmpty) {
         throw StateError('الفاتورة الأصلية غير مرتبطة بمستأجر');
+      }
       final invoice = invoices.first;
       final invoiceNet = (invoice['net_amount'] as num).toDouble();
       final invoiceTax = (invoice['tax_amount'] as num).toDouble();
@@ -7501,8 +7647,9 @@ class DatabaseHelper {
         whereArgs: [originalJournalId],
         orderBy: 'id',
       );
-      if (lines.isEmpty)
+      if (lines.isEmpty) {
         throw StateError('قيد الإشعار بلا أسطر؛ يلزم فحص يدوي');
+      }
       final journalId = await txn.insert('journal_entries', {
         'entry_date': reversalDate,
         'description': 'عكس إشعار دائن رقم $creditNoteId: $normalizedReason',
@@ -7940,10 +8087,11 @@ class DatabaseHelper {
             ''',
             [requested['id'], tenantId],
           );
-          if (rows.isEmpty)
+          if (rows.isEmpty) {
             throw StateError(
               'القسط المحدد لا يتبع هذا المستأجر أو أن عقده غير نشط',
             );
+          }
           final current = rows.first;
           final linkedInvoices = await txn.query(
             'tax_invoices',
@@ -7970,8 +8118,9 @@ class DatabaseHelper {
             );
           }
           final status = newPaid >= total - 0.001 ? 'Paid' : 'Partially Paid';
-          if (requested['status'] != status)
+          if (requested['status'] != status) {
             throw ArgumentError('حالة القسط لا تطابق المبلغ المدفوع');
+          }
           final allocatedAmount = newPaid - oldPaid;
           allocatedCents += (allocatedAmount * 100).round();
           verifiedUpdates.add({
@@ -8101,8 +8250,9 @@ class DatabaseHelper {
           where: 'id = ? AND paid_amount = ?',
           whereArgs: [installment['id'], installment['old_paid']],
         );
-        if (changed != 1)
+        if (changed != 1) {
           throw StateError('تم تحديث القسط من عملية أخرى؛ أُلغيت المعاملة');
+        }
       }
       await _recordAuditTx(
         txn,
@@ -8698,8 +8848,9 @@ class DatabaseHelper {
           where: 'id = ? AND paid_amount = ?',
           whereArgs: [entry.key, oldPaid],
         );
-        if (changed != 1)
+        if (changed != 1) {
           throw StateError('تغير القسط أثناء المطابقة؛ أُلغيت المعاملة');
+        }
       }
       final changed = await txn.update(
         'legacy_tenant_payment_reviews',
@@ -8932,8 +9083,9 @@ class DatabaseHelper {
           where: 'id = ? AND paid_amount = ?',
           whereArgs: [installmentId, oldPaid],
         );
-        if (changed != 1)
+        if (changed != 1) {
           throw StateError('تغير القسط أثناء الاسترداد؛ أُلغيت المعاملة');
+        }
       }
       await _recordAuditTx(
         txn,
@@ -9002,11 +9154,13 @@ class DatabaseHelper {
       throw ArgumentError('البيان المصحح وسبب التعديل مطلوبان (حتى 500 حرف)');
     }
 
+    final revision = PermissionRuntime.authorizationRevision.value;
     final db = await instance.database;
     await db.transaction((txn) async {
       final rows = await txn.rawQuery(
         '''
-        SELECT v.id, v.amount, v.description, v.voucher_type,
+        SELECT v.id, v.amount, v.description, v.voucher_type, v.voucher_date,
+               je.description AS journal_description,
                v.journal_entry_id, je.entry_date, je.is_posted
         FROM vouchers v
         JOIN journal_entries je ON je.id = v.journal_entry_id
@@ -9025,6 +9179,10 @@ class DatabaseHelper {
       if (entryDate == null || !_isIsoCalendarDate(entryDate)) {
         throw StateError('تاريخ القيد غير صالح؛ لا يمكن تصحيح البيان');
       }
+      final voucherDate = rows.single['voucher_date']?.toString().split('T').first.split(' ').first ?? '';
+      if (!_isIsoCalendarDate(voucherDate)) {
+        throw StateError('تاريخ السند غير صالح');
+      }
       final priorCorrection = await txn.query(
         'tenant_receipt_corrections',
         columns: ['id'],
@@ -9039,8 +9197,8 @@ class DatabaseHelper {
         'accounting_periods',
         columns: ['id'],
         where:
-            "status IN ('locked', 'closed') AND ? BETWEEN start_date AND end_date",
-        whereArgs: [entryDate],
+            "status IN ('locked', 'closed') AND (? BETWEEN start_date AND end_date OR ? BETWEEN start_date AND end_date)",
+        whereArgs: [entryDate, voucherDate],
         limit: 1,
       );
       if (lockedPeriods.isNotEmpty) {
@@ -9054,6 +9212,9 @@ class DatabaseHelper {
       if (oldDescription.trim() == description) {
         throw StateError('البيان الجديد مطابق للبيان الحالي');
       }
+      final linked = await txn.query('vouchers', columns: ['id'],
+          where: 'journal_entry_id = ?', whereArgs: [journalId]);
+      if (linked.length != 1) throw StateError('القيد مرتبط بأكثر من سند');
       final journalLines = await txn.query(
         'journal_lines',
         columns: ['id'],
@@ -9079,8 +9240,8 @@ class DatabaseHelper {
       await txn.update(
         'journal_lines',
         {'description': description},
-        where: 'journal_entry_id = ?',
-        whereArgs: [journalId],
+        where: 'journal_entry_id = ? AND description = ?',
+        whereArgs: [journalId, oldDescription],
       );
       await _recordAuditTx(
         txn,
@@ -9094,10 +9255,75 @@ class DatabaseHelper {
           'voucher_id': voucherId,
           'journal_entry_id': journalId,
           'old_description': oldDescription,
+          'old_journal_description': rows.single['journal_description'],
           'new_description': description,
           'reason': correctionReason,
         },
       );
+      if (PermissionRuntime.authorizationRevision.value != revision) {
+        throw StateError('تغير المستخدم أو صلاحياته أثناء التصحيح؛ ألغيت المعاملة');
+      }
+    });
+  }
+
+  /// Correct the header of an ordinary general voucher without changing
+  /// its financial lines or overwriting distinct line descriptions.
+  Future<void> correctGeneralVoucherDescription({
+    required int voucherId,
+    required String newDescription,
+    required String reason,
+  }) async {
+    PermissionRuntime.require('accounting', AppPermissionAction.edit);
+    final description = newDescription.trim();
+    final explanation = reason.trim();
+    if (description.isEmpty || description.length > 500 ||
+        explanation.isEmpty || explanation.length > 500) {
+      throw ArgumentError('البيان وسبب التعديل مطلوبان (حتى 500 حرف)');
+    }
+    final revision = PermissionRuntime.authorizationRevision.value;
+    final db = await instance.database;
+    await db.transaction((txn) async {
+      PermissionRuntime.require('accounting', AppPermissionAction.edit);
+      final rows = await txn.rawQuery("""
+        SELECT v.*, j.entry_date, j.is_posted, j.description AS journal_description
+        FROM vouchers v JOIN journal_entries j ON j.id = v.journal_entry_id
+        WHERE v.id = ? AND v.voucher_type IN ('قبض عام', 'صرف عام')
+        AND j.is_posted = 1
+        AND NOT EXISTS (SELECT 1 FROM owner_settlements os WHERE os.voucher_id = v.id)
+        AND NOT EXISTS (SELECT 1 FROM general_corrections g WHERE g.source = v.id)
+      """, [voucherId]);
+      if (rows.length != 1) throw StateError('السند غير مؤهل للتعديل العام');
+      final row = rows.single;
+      final journalId = row['journal_entry_id'];
+      final date = row['entry_date']?.toString() ?? '';
+      final voucherDate = row['voucher_date']?.toString() ?? '';
+      if (!_isIsoCalendarDate(date) || !_isIsoCalendarDate(voucherDate)) {
+        throw StateError('تاريخ المستند غير صالح');
+      }
+      final locked = await txn.rawQuery("""
+        SELECT id FROM accounting_periods
+        WHERE status IN ('locked', 'closed') AND
+        (? BETWEEN start_date AND end_date OR ? BETWEEN start_date AND end_date)
+      """, [date, voucherDate]);
+      if (locked.isNotEmpty) throw StateError('الفترة المحاسبية مقفلة');
+      final linked = await txn.query('vouchers', columns: ['id'],
+          where: 'journal_entry_id = ?', whereArgs: [journalId]);
+      if (linked.length != 1) throw StateError('القيد مرتبط بأكثر من سند');
+      final old = row['description']?.toString() ?? '';
+      if (old.trim() == description) throw StateError('البيان لم يتغير');
+      await txn.update('vouchers', {'description': description},
+          where: 'id = ?', whereArgs: [voucherId]);
+      await txn.update('journal_entries', {'description': description},
+          where: 'id = ?', whereArgs: [journalId]);
+      await _recordAuditTx(txn,
+        action: 'GENERAL_VOUCHER_DESCRIPTION_CORRECTED',
+        entityType: 'voucher', entityId: voucherId,
+        amountMinor: InternalTax.toMinorUnits((row['amount'] as num).toDouble()),
+        details: {'old_description': old, 'old_journal_description': row['journal_description'], 'new_description': description,
+          'reason': explanation, 'journal_entry_id': journalId});
+      if (PermissionRuntime.authorizationRevision.value != revision) {
+        throw StateError('تغير المستخدم أو صلاحياته أثناء التصحيح؛ ألغيت المعاملة');
+      }
     });
   }
 
@@ -9216,7 +9442,8 @@ class DatabaseHelper {
 
   Future<int> correctTenantReceiptVoucher({
     required int sourceVoucherId,
-    required int replacementInstallmentId,
+    int? replacementInstallmentId,
+    Map<int, int>? replacementAllocationsMinor,
     required double correctedAmount,
     required String correctionDate,
     required String description,
@@ -9225,7 +9452,8 @@ class DatabaseHelper {
     PermissionRuntime.require('tenant_financial', AppPermissionAction.post);
     final normalizedDescription = description.trim();
     final normalizedReason = reason.trim();
-    if (replacementInstallmentId <= 0 ||
+    if ((replacementInstallmentId == null) == (replacementAllocationsMinor == null) ||
+        !correctedAmount.isFinite ||
         correctedAmount <= 0 ||
         !_hasCentPrecision(correctedAmount) ||
         !_isIsoCalendarDate(correctionDate) ||
@@ -9236,6 +9464,19 @@ class DatabaseHelper {
       throw ArgumentError('بيانات تصحيح سند القبض غير مكتملة أو غير صحيحة');
     }
     final correctedMinor = InternalTax.toMinorUnits(correctedAmount);
+    final targets = Map<int, int>.unmodifiable(replacementAllocationsMinor ??
+        {replacementInstallmentId!: correctedMinor});
+    var remaining = correctedMinor;
+    for (final entry in targets.entries) {
+      if (entry.key <= 0 || entry.value <= 0 || entry.value > remaining) {
+        throw ArgumentError('تخصيص غير صالح أو يتجاوز مبلغ السند');
+      }
+      remaining -= entry.value;
+    }
+    if (targets.isEmpty || remaining != 0) {
+      throw ArgumentError('مجموع التخصيصات لا يطابق مبلغ التصحيح');
+    }
+    final revision = PermissionRuntime.authorizationRevision.value;
     final db = await instance.database;
     return db.transaction((txn) async {
       PermissionRuntime.require('tenant_financial', AppPermissionAction.post);
@@ -9272,6 +9513,19 @@ class DatabaseHelper {
           !_isIsoCalendarDate(sourceVoucherDate) ||
           correctionDate.compareTo(sourceVoucherDate) < 0) {
         throw StateError('بيانات سند القبض الأصلي أو تاريخ التصحيح غير صالح');
+      }
+      final postingDay = source['entry_date']?.toString().split(RegExp('[T ]')).first ?? '';
+      if (!_isIsoCalendarDate(postingDay) || correctionDate.compareTo(postingDay) < 0) {
+        throw StateError('لا يجوز أن يسبق التصحيح تاريخ ترحيل القيد الأصلي');
+      }
+      final matched = await txn.rawQuery(
+        '''SELECT 1 FROM treasury_events e
+          JOIN journal_lines l ON l.id=e.matched_line_id
+          WHERE l.journal_entry_id=? LIMIT 1''',
+        [sourceJournalId],
+      );
+      if (matched.isNotEmpty) {
+        throw StateError('لا يمكن عكس سند مرتبط بمطابقة بنكية معتمدة');
       }
       final existingCorrection = await txn.query(
         'tenant_receipt_corrections',
@@ -9487,41 +9741,42 @@ class DatabaseHelper {
       final cashAccountId = (cashLines.single['account_id'] as num).toInt();
       await _requireLeafAccountTx(txn, cashAccountId, expectedType: 'Asset');
 
-      final targetRows = await txn.rawQuery(
-        '''
-        SELECT ci.id, ci.contract_id, ci.amount, ci.paid_amount,
-               ci.status, ci.due_date, c.tenant_id, c.status AS contract_status,
-               c.early_termination_date
-        FROM contract_installments ci
-        JOIN contracts c ON c.id = ci.contract_id
-        WHERE ci.id = ? AND c.tenant_id = ?
-          AND (c.status = 'Active'
-            OR (c.status = 'Terminated'
-              AND DATE(ci.due_date) <= DATE(c.early_termination_date)))
-          AND ci.status != 'Cancelled'
-        LIMIT 1
-        ''',
-        [replacementInstallmentId, tenantId],
-      );
-      if (targetRows.isEmpty) {
-        throw StateError('القسط البديل لا يخص المستأجر أو أن عقده غير نشط');
-      }
-      final targetInvoices = await txn.query(
-        'tax_invoices',
-        columns: ['id'],
-        where: 'installment_id = ?',
-        whereArgs: [replacementInstallmentId],
-        limit: 1,
-      );
-      if (targetInvoices.isNotEmpty) {
-        throw StateError(
-          'القسط البديل مرتبط بفاتورة؛ لا يدعمه مسار التصحيح الحالي',
+      for (final targetId in targets.keys) {
+        final targetRows = await txn.rawQuery(
+          '''
+          SELECT ci.id, ci.contract_id, ci.amount, ci.paid_amount,
+                 ci.status, ci.due_date, c.tenant_id, c.status AS contract_status,
+                 c.early_termination_date
+          FROM contract_installments ci
+          JOIN contracts c ON c.id = ci.contract_id
+          WHERE ci.id = ? AND c.tenant_id = ?
+            AND (c.status = 'Active'
+              OR (c.status = 'Terminated'
+                AND DATE(ci.due_date) <= DATE(c.early_termination_date)))
+            AND ci.status != 'Cancelled'
+          LIMIT 1
+          ''',
+          [targetId, tenantId],
         );
+        if (targetRows.isEmpty) {
+          throw StateError('القسط البديل لا يخص المستأجر أو أن عقده غير نشط');
+        }
+        final targetInvoices = await txn.query(
+          'tax_invoices',
+          columns: ['id'],
+          where: 'installment_id = ?',
+          whereArgs: [targetId],
+          limit: 1,
+        );
+        if (targetInvoices.isNotEmpty) {
+          throw StateError(
+            'القسط البديل مرتبط بفاتورة؛ لا يدعمه مسار التصحيح الحالي',
+          );
+        }
       }
-
       final affectedInstallmentIds = <int>{
         ...sourceByInstallment.keys,
-        replacementInstallmentId,
+        ...targets.keys,
       };
       final oldInstallments = <int, Map<String, Object?>>{};
       for (final installmentId in affectedInstallmentIds) {
@@ -9567,23 +9822,24 @@ class DatabaseHelper {
         }
         oldInstallments[installmentId] = installment;
       }
-      final target = oldInstallments[replacementInstallmentId]!;
-      final targetTotalMinor = InternalTax.toMinorUnits(
-        (target['amount'] as num).toDouble(),
-      );
-      final targetPaidMinor = InternalTax.toMinorUnits(
-        (target['paid_amount'] as num?)?.toDouble() ?? 0,
-      );
-      final targetAfterReverseMinor =
-          targetPaidMinor -
-          (sourceByInstallment[replacementInstallmentId] ?? 0);
-      if (targetAfterReverseMinor < 0 ||
-          correctedMinor > targetTotalMinor - targetAfterReverseMinor) {
-        throw StateError(
-          'المبلغ الصحيح يتجاوز المتبقي المتاح على القسط البديل',
+      for (final targetId in targets.keys) {
+        final target = oldInstallments[targetId]!;
+        final targetTotalMinor = InternalTax.toMinorUnits(
+          (target['amount'] as num).toDouble(),
         );
+        final targetPaidMinor = InternalTax.toMinorUnits(
+          (target['paid_amount'] as num?)?.toDouble() ?? 0,
+        );
+        final targetAfterReverseMinor =
+            targetPaidMinor -
+            (sourceByInstallment[targetId] ?? 0);
+        if (targetAfterReverseMinor < 0 ||
+            targets[targetId]! > targetTotalMinor - targetAfterReverseMinor) {
+          throw StateError(
+            'المبلغ الصحيح يتجاوز المتبقي المتاح على القسط البديل',
+          );
+        }
       }
-
       final reverseDescription =
           'عكس تصحيح سند قبض رقم $sourceVoucherId: $normalizedReason';
       final reversalJournalId = await txn.insert('journal_entries', {
@@ -9622,10 +9878,6 @@ class DatabaseHelper {
         'description': replacementJournalDescription,
         'is_posted': 1,
       });
-      final targetCostCenterId = await _installmentCostCenterTx(
-        txn,
-        replacementInstallmentId,
-      );
       await txn.insert('journal_lines', {
         'journal_entry_id': replacementJournalId,
         'account_id': cashAccountId,
@@ -9633,14 +9885,16 @@ class DatabaseHelper {
         'credit': 0.0,
         'description': replacementJournalDescription,
       });
-      await txn.insert('journal_lines', {
-        'journal_entry_id': replacementJournalId,
-        'account_id': tenantAccountId,
-        'debit': 0.0,
-        'credit': correctedAmount,
-        'cost_center_id': targetCostCenterId,
-        'description': replacementJournalDescription,
-      });
+      for (final entry in targets.entries) {
+        await txn.insert('journal_lines', {
+          'journal_entry_id': replacementJournalId,
+          'account_id': tenantAccountId,
+          'debit': 0.0,
+          'credit': entry.value / 100.0,
+          'cost_center_id': await _installmentCostCenterTx(txn, entry.key),
+          'description': replacementJournalDescription,
+        });
+      }
       await _updateBalanceTx(txn, cashAccountId, correctedAmount, 0.0);
       await _updateBalanceTx(txn, tenantAccountId, 0.0, correctedAmount);
       final replacementVoucherId = await txn.insert('vouchers', {
@@ -9655,22 +9909,23 @@ class DatabaseHelper {
         'payment_reference': source['payment_reference'],
         'payment_bank_name': source['payment_bank_name'],
       });
-      await txn.insert('voucher_installment_allocations', {
-        'voucher_id': replacementVoucherId,
-        'installment_id': replacementInstallmentId,
-        'amount': correctedAmount,
-      });
       final actorId = await _verifiedAuditUserId(txn);
-      await txn.insert('collection_allocations', {
-        'voucher_id': replacementVoucherId,
-        'installment_id': replacementInstallmentId,
-        'invoice_id': null,
-        'amount_minor': correctedMinor,
-        'rent_amount_minor': correctedMinor,
-        'tax_amount_minor': 0,
-        'created_by': actorId,
-      });
-
+      for (final entry in targets.entries) {
+        await txn.insert('voucher_installment_allocations', {
+          'voucher_id': replacementVoucherId,
+          'installment_id': entry.key,
+          'amount': entry.value / 100.0,
+        });
+        await txn.insert('collection_allocations', {
+          'voucher_id': replacementVoucherId,
+          'installment_id': entry.key,
+          'invoice_id': null,
+          'amount_minor': entry.value,
+          'rent_amount_minor': entry.value,
+          'tax_amount_minor': 0,
+          'created_by': actorId,
+        });
+      }
       final correctionId = await txn.insert('tenant_receipt_corrections', {
         'source_receipt_voucher_id': sourceVoucherId,
         'reversal_voucher_id': reversalVoucherId,
@@ -9698,7 +9953,7 @@ class DatabaseHelper {
         final newPaidMinor =
             oldPaidMinor -
             (sourceByInstallment[installmentId] ?? 0) +
-            (installmentId == replacementInstallmentId ? correctedMinor : 0);
+            (targets[installmentId] ?? 0);
         if (newPaidMinor < 0 || newPaidMinor > totalMinor) {
           throw StateError('تغيير رصيد القسط الناتج غير صالح؛ أُلغيت المعاملة');
         }
@@ -9731,12 +9986,18 @@ class DatabaseHelper {
           'replacement_receipt_voucher_id': replacementVoucherId,
           'replacement_journal_entry_id': replacementJournalId,
           'replacement_amount_minor': correctedMinor,
-          'replacement_installment_id': replacementInstallmentId,
+          if (targets.length == 1) 'replacement_installment_id': targets.keys.single,
+          'replacement_allocations_minor': {
+            for (final entry in targets.entries) entry.key.toString(): entry.value,
+          },
           'correction_date': correctionDate,
           'reason': normalizedReason,
           'new_description': normalizedDescription,
         },
       );
+      if (PermissionRuntime.authorizationRevision.value != revision) {
+        throw StateError('تغير المستخدم أو صلاحياته أثناء التصحيح؛ ألغيت المعاملة');
+      }
       return replacementVoucherId;
     });
   }
@@ -9768,6 +10029,7 @@ class DatabaseHelper {
         v.amount,
         v.tenant_id,
         COALESCE(NULLIF(TRIM(v.party_name), ''), t.name, v.description, '') AS party_name,
+        v.party_name AS stored_party_name,
         t.name AS current_tenant_name,
         v.description,
         v.period_from_date,
@@ -9943,6 +10205,7 @@ class DatabaseHelper {
       'installments': installments,
       'invoices': invoices,
       'refunds': refunds,
+      'general_corrections': await db.query('general_corrections',where:'source=? OR reversal=? OR replacement=?',whereArgs:[voucherId,voucherId,voucherId],orderBy:'created_at,source'),
       'receipt_corrections': receiptCorrections,
       'owner_settlement': ownerSettlementRows.isEmpty
           ? null
@@ -12639,9 +12902,11 @@ class DatabaseHelper {
             audit.is_verified_correction_reversal
           FROM correction_reversal_audit audit
         )
-        SELECT * FROM report_rows
-        WHERE (? IS NULL OR tenant_id = ?)
-        ORDER BY voucher_date, voucher_id, is_refund
+        SELECT report_rows.*, method_source.payment_method, method_source.payment_bank_name, method_source.payment_reference
+        FROM report_rows
+        JOIN vouchers method_source ON method_source.id = report_rows.voucher_id
+        WHERE (? IS NULL OR report_rows.tenant_id = ?)
+        ORDER BY report_rows.voucher_date, report_rows.voucher_id, report_rows.is_refund
         ''',
         [
           startDate,
@@ -12702,6 +12967,9 @@ class DatabaseHelper {
                 replacementReceiptVoucherId:
                     (row['replacement_receipt_voucher_id'] as num?)?.toInt(),
                 correctionReason: row['correction_reason']?.toString(),
+                paymentMethod: row['payment_method']?.toString(),
+                paymentBankName: row['payment_bank_name']?.toString(),
+                paymentReference: row['payment_reference']?.toString(),
                 amountMinor: (row['amount_minor'] as num).toInt(),
                 allocationStatus:
                     row['allocation_status']?.toString() ?? 'غير محدد',

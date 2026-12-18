@@ -734,6 +734,7 @@ class _UsersTabState extends State<UsersTab> {
                           userId,
                           payload,
                         );
+                        if (!mounted) return;
                         final auth = context.read<AuthProvider>();
                         if (auth.currentUser?.id == userId) {
                           await auth.refreshCurrentUserPermissions();

@@ -7,13 +7,16 @@ import '../../core/print_utils.dart';
 import '../../database/database_helper.dart';
 
 class OwnerSettlementScreen extends StatefulWidget {
-  const OwnerSettlementScreen({super.key});
+  final Map<String, dynamic>? correction;
+  const OwnerSettlementScreen({super.key, this.correction});
 
   @override
   State<OwnerSettlementScreen> createState() => _OwnerSettlementScreenState();
 }
 
 class _OwnerSettlementScreenState extends State<OwnerSettlementScreen> {
+  final _correctionReason = TextEditingController();
+  final _revision = PermissionRuntime.authorizationRevision.value;
   final _formKey = GlobalKey<FormState>();
   final _amountController = TextEditingController();
   final _descriptionController = TextEditingController();
@@ -59,6 +62,14 @@ class _OwnerSettlementScreenState extends State<OwnerSettlementScreen> {
   @override
   void initState() {
     super.initState();
+    final old = widget.correction;
+    if (old != null) {
+      _selectedOwnerId = old['owner_id'] as int;
+      _selectedCashAccountId = old['cash_account_id'] as int;
+      _amountController.text = ((old['amount_minor'] as int) / 100)
+          .toStringAsFixed(2);
+      _descriptionController.text = old['description'] as String;
+    }
     _authorizationUserId = PermissionRuntime.userId;
     _authorizationRole = PermissionRuntime.role;
     PermissionRuntime.authorizationRevision.addListener(
@@ -74,6 +85,7 @@ class _OwnerSettlementScreenState extends State<OwnerSettlementScreen> {
     PermissionRuntime.authorizationRevision.removeListener(
       _onAuthorizationChanged,
     );
+    _correctionReason.dispose();
     _amountController.dispose();
     _descriptionController.dispose();
     _dateController.dispose();
@@ -155,6 +167,9 @@ class _OwnerSettlementScreenState extends State<OwnerSettlementScreen> {
           _selectedCashAccountId = null;
         }
       });
+      if (widget.correction != null && _selectedOwnerId != null) {
+        await _loadOwnerBalance(_selectedOwnerId);
+      }
     } catch (error) {
       if (!mounted) return;
       setState(() {
@@ -254,7 +269,11 @@ class _OwnerSettlementScreenState extends State<OwnerSettlementScreen> {
       _showMessage('انتظر حتى يكتمل التحقق من رصيد المالك');
       return;
     }
-    if (amountMinor > available) {
+    final old = widget.correction;
+    final restored = old != null && old['owner_id'] == _selectedOwnerId
+        ? old['amount_minor'] as int
+        : 0;
+    if (amountMinor > available + restored) {
       _showMessage('مبلغ السداد يتجاوز الرصيد الدائن المتاح للمالك');
       return;
     }
@@ -268,6 +287,8 @@ class _OwnerSettlementScreenState extends State<OwnerSettlementScreen> {
         settlementDate: _dateController.text,
         cashAccountId: _selectedCashAccountId!,
         description: _descriptionController.text.trim(),
+        correctSource: old?['voucher_id'] as int?,
+        correctionReason: _correctionReason.text,
       );
     } catch (error) {
       if (mounted) {
@@ -282,7 +303,6 @@ class _OwnerSettlementScreenState extends State<OwnerSettlementScreen> {
         PermissionRuntime.role != role) {
       return;
     }
-    setState(() => _isSaving = false);
     _showMessage('تم ترحيل سند سداد المالك رقم $voucherId');
     await _loadOwnerBalance(_selectedOwnerId);
 
@@ -317,6 +337,11 @@ class _OwnerSettlementScreenState extends State<OwnerSettlementScreen> {
       }
     }
     if (mounted) {
+      if (widget.correction != null) {
+        Navigator.pop(context, voucherId);
+        return;
+      }
+      setState(() => _isSaving = false);
       _amountController.clear();
       _descriptionController.clear();
     }
@@ -324,6 +349,10 @@ class _OwnerSettlementScreenState extends State<OwnerSettlementScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.correction != null &&
+        _revision != PermissionRuntime.authorizationRevision.value) {
+      return const Center(child: Text('تغيرت الجلسة، أعد فتح السند'));
+    }
     if (!_canView) {
       return const Center(child: Text('لا تملك صلاحية عرض الحسابات العامة.'));
     }
@@ -354,6 +383,21 @@ class _OwnerSettlementScreenState extends State<OwnerSettlementScreen> {
                     'يسجل سند صرف مرحّلًا على حساب التزامات المالك مقابل الصندوق أو البنك. المتاح هو الرصيد الدائن الفعلي في القيود المرحلة فقط؛ لا تُحتسب إيجارات أو عمولات تلقائيًا. هذه العملية تسجل المستند داخل النظام ولا تنفذ تحويلًا بنكيًا.',
                   ),
                   const SizedBox(height: 18),
+                  if (widget.correction != null) ...[
+                    Text(
+                      "تصحيح سند ${widget.correction!['voucher_id']} • سيُعكس مبلغ ${_formatMinor(widget.correction!['amount_minor'] as int)} للمالك الأصلي قبل التحقق من رصيد البديل.",
+                    ),
+                    TextFormField(
+                      controller: _correctionReason,
+                      maxLength: 500,
+                      decoration: const InputDecoration(
+                        labelText: 'سبب التصحيح',
+                      ),
+                      validator: (v) => v == null || v.trim().isEmpty
+                          ? 'اذكر سبب العكس والاستبدال'
+                          : null,
+                    ),
+                  ],
                   if (_error != null) ...[
                     _InfoBanner(message: _error!, isError: true),
                     const SizedBox(height: 12),
@@ -541,7 +585,11 @@ class _OwnerSettlementScreenState extends State<OwnerSettlementScreen> {
                             )
                           : const Icon(Icons.receipt_long),
                       label: Text(
-                        _isSaving ? 'جارٍ الترحيل...' : 'ترحيل ومعاينة سند PDF',
+                        _isSaving
+                            ? 'جارٍ الترحيل...'
+                            : widget.correction == null
+                            ? 'ترحيل ومعاينة سند PDF'
+                            : 'عكس وترحيل التسوية البديلة',
                       ),
                     ),
                   ),

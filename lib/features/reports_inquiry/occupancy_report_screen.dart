@@ -220,8 +220,9 @@ class _OccupancyReportScreenState extends State<OccupancyReportScreen> {
   Widget build(BuildContext context) {
     return Consumer<ReportsProvider>(
       builder: (context, provider, child) {
-        if (provider.isLoading)
+        if (provider.isLoading) {
           return const Center(child: CircularProgressIndicator());
+        }
 
         return Padding(
           padding: const EdgeInsets.all(24.0),

@@ -128,12 +128,13 @@ class _SmsSettingsScreenState extends State<SmsSettingsScreen> {
         );
       }
     } catch (_) {
-      if (mounted)
+      if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text('تعذر حفظ الإعدادات الآمنة؛ لم يتم اعتماد التغيير.'),
           ),
         );
+      }
     } finally {
       if (mounted) setState(() => _isSaving = false);
     }

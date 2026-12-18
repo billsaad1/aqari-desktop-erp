@@ -561,7 +561,7 @@ class _CompanyInfoTabState extends State<CompanyInfoTab> {
             ),
             const SizedBox(height: 16),
             DropdownButtonFormField<String>(
-              value: _selectedCurrency,
+              initialValue: _selectedCurrency,
               decoration: const InputDecoration(
                 labelText: 'العملة الافتراضية',
                 border: OutlineInputBorder(),
@@ -605,7 +605,7 @@ class _CompanyInfoTabState extends State<CompanyInfoTab> {
                               width: 94,
                               height: 94,
                               fit: BoxFit.contain,
-                              errorBuilder: (_, __, ___) => const Icon(
+                              errorBuilder: (_, _, _) => const Icon(
                                 Icons.broken_image_outlined,
                                 size: 38,
                                 color: Colors.grey,
@@ -1253,7 +1253,7 @@ class _MaintenanceTabState extends State<MaintenanceTab> {
                       child: SizedBox(
                         width: 260,
                         child: DropdownButtonFormField<int>(
-                          value: _automaticBackupRetention,
+                          initialValue: _automaticBackupRetention,
                           decoration: const InputDecoration(
                             labelText: 'عدد النسخ التلقائية المحتفظ بها',
                             border: OutlineInputBorder(),

@@ -465,10 +465,11 @@ class _TaxInvoiceScreenState extends State<TaxInvoiceScreen> {
       if (e.toString().contains('نسبة المنشأة الحالية')) {
         await _loadTaxSettings();
       }
-      if (mounted)
+      if (mounted) {
         ScaffoldMessenger.of(
           context,
         ).showSnackBar(SnackBar(content: Text('تعذر إصدار الفاتورة: $e')));
+      }
       if (mounted) setState(() => _isProcessing = false);
       return;
     }
@@ -499,7 +500,7 @@ class _TaxInvoiceScreenState extends State<TaxInvoiceScreen> {
         );
       }
     } catch (e) {
-      if (mounted)
+      if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
@@ -507,6 +508,7 @@ class _TaxInvoiceScreenState extends State<TaxInvoiceScreen> {
             ),
           ),
         );
+      }
     }
     await accountingProvider.loadAccounts();
     if (mounted) {
@@ -807,8 +809,9 @@ class _TaxInvoiceScreenState extends State<TaxInvoiceScreen> {
   Widget build(BuildContext context) {
     return Consumer2<LeasingProvider, AccountingProvider>(
       builder: (context, leasingProv, accProv, child) {
-        if (leasingProv.isLoading || accProv.isLoading || _taxSettingsLoading)
+        if (leasingProv.isLoading || accProv.isLoading || _taxSettingsLoading) {
           return const Center(child: CircularProgressIndicator());
+        }
 
         return Padding(
           padding: const EdgeInsets.all(24.0),
@@ -927,7 +930,7 @@ class _TaxInvoiceScreenState extends State<TaxInvoiceScreen> {
                       children: [
                         Expanded(
                           child: DropdownButtonFormField<int>(
-                            value: _selectedContractId,
+                            initialValue: _selectedContractId,
                             items: leasingProv.contracts
                                 .where((c) => c['status'] == 'Active')
                                 .map(
@@ -972,7 +975,7 @@ class _TaxInvoiceScreenState extends State<TaxInvoiceScreen> {
                         const SizedBox(width: 16),
                         Expanded(
                           child: DropdownButtonFormField<int>(
-                            value: _selectedTenantId,
+                            initialValue: _selectedTenantId,
                             items: leasingProv.tenants
                                 .map(
                                   (t) => DropdownMenuItem<int>(
@@ -993,7 +996,7 @@ class _TaxInvoiceScreenState extends State<TaxInvoiceScreen> {
                     ),
                     const SizedBox(height: 16),
                     DropdownButtonFormField<int>(
-                      value: _selectedInstallmentId,
+                      initialValue: _selectedInstallmentId,
                       items: _unbilledInstallments.map((installment) {
                         final installmentId = (installment['id'] as num)
                             .toInt();

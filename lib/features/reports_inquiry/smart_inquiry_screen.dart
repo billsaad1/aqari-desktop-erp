@@ -39,10 +39,12 @@ class SmartInquiryScreen extends StatelessWidget {
           Expanded(
             child: Consumer<ReportsProvider>(
               builder: (context, provider, child) {
-                if (provider.isLoading)
+                if (provider.isLoading) {
                   return const Center(child: CircularProgressIndicator());
-                if (provider.searchResults.isEmpty)
+                }
+                if (provider.searchResults.isEmpty) {
                   return const Center(child: Text('لا توجد نتائج مطابقة'));
+                }
 
                 return ListView.builder(
                   itemCount: provider.searchResults.length,

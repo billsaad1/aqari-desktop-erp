@@ -643,6 +643,13 @@ class PrintUtils {
     return null;
   }
 
+  static String? receiptPayerLine(String voucherType, String name) {
+    final type = voucherType.trim().replaceFirst(RegExp(r'^سند\s+'), '');
+    if (type == 'قبض مستأجر') return 'استلمنا من المستأجر: ${name.trim()}';
+    if (type == 'قبض عام' || type == 'قبض') return 'استلمنا من: ${name.trim()}';
+    return null;
+  }
+
   static Future<Uint8List> buildVoucherPdf({
     required String voucherType,
     required int voucherNo,
@@ -662,8 +669,9 @@ class PrintUtils {
     final pdf = pw.Document();
     final theme = await loadArabicTheme();
     final currencyLabel = currencyInArabic(companyInfo?['default_currency']);
-    final isCorrectionReversal = voucherType == 'عكس قبض مستأجر';
-    final isReceipt = voucherType.contains('قبض') && !isCorrectionReversal;
+    final isCorrectionReversal = voucherType.trim().replaceFirst(RegExp(r'^سند\s+'), '').startsWith('عكس ');
+    final payerLine = receiptPayerLine(voucherType, targetName ?? '');
+    final isReceipt = payerLine != null;
     final hasParty = targetName != null && targetName.trim().isNotEmpty;
     final normalizedMethod = paymentMethod?.trim();
     final normalizedPeriodStart = _firstNonEmpty(periodStartDate);
@@ -802,7 +810,7 @@ class PrintUtils {
                             bottom: 7,
                           ),
                           child: pw.Text(
-                            'استلمنا من: ${targetName.trim()}',
+                            payerLine,
                             textDirection: pw.TextDirection.rtl,
                             textAlign: pw.TextAlign.start,
                             overflow: pw.TextOverflow.visible,
@@ -814,7 +822,7 @@ class PrintUtils {
                           ),
                         )
                       : buildLabelValue(
-                          'اسم المستفيد',
+                          isCorrectionReversal ? 'الطرف' : 'اسم المستفيد',
                           targetName.trim(),
                           labelWidth: 100,
                           fontSize: 10.5,
@@ -943,7 +951,7 @@ class PrintUtils {
               _signature('توقيع المحاسب', blankHeight: isReceipt ? 22 : 16),
               _signature('الختم الرسمي', blankHeight: isReceipt ? 22 : 16),
               _signature(
-                isReceipt ? 'توقيع المستلم' : 'توقيع المستفيد',
+                isCorrectionReversal ? 'توقيع المراجع' : isReceipt ? 'توقيع المستلم' : 'توقيع المستفيد',
                 blankHeight: isReceipt ? 22 : 16,
               ),
             ],

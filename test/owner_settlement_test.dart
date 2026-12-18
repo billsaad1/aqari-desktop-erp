@@ -122,6 +122,51 @@ void main() {
   }
 
   test(
+    'owner settlement correction restores capacity, checks the replacement and keeps the original',
+    () async {
+      final db = await helper.database;
+      final ids = await seedOwnerAndPayable(amountMinor: 10000);
+      Future<int> post(int amount, {int? source}) =>
+          helper.insertOwnerSettlementVoucher(
+            ownerId: ids.ownerId,
+            amountMinor: amount,
+            settlementDate: _today(),
+            cashAccountId: ids.cashAccountId,
+            description: 'تسوية',
+            correctSource: source,
+            correctionReason: 'تعديل المبلغ',
+          );
+      final source = await post(7250);
+      await expectLater(post(10100, source: source), throwsStateError);
+      expect(await helper.getOwnerSettlementBalanceMinor(ids.ownerId), 2750);
+      expect(await db.query('general_corrections'), isEmpty);
+      final replacement = await post(8500, source: source);
+      expect(await helper.getOwnerSettlementBalanceMinor(ids.ownerId), 1500);
+      expect(
+        (await db.query('general_corrections')).single['replacement'],
+        replacement,
+      );
+      expect(
+        (await db.query(
+          'owner_settlements',
+          where: 'voucher_id=?',
+          whereArgs: [source],
+        )).single['amount_minor'],
+        7250,
+      );
+      await expectLater(post(500, source: source), throwsStateError);
+      expect(
+        (await helper.treasuryStatement(
+          _yesterday(),
+          _today(),
+          account: ids.cashAccountId,
+        )).closing,
+        1500,
+      );
+    },
+  );
+
+  test(
     'posts a linked owner settlement and reduces the liability balance',
     () async {
       final db = await helper.database;
@@ -809,9 +854,9 @@ void main() {
         ]),
       );
       expect(
-        ((await upgraded.rawQuery('PRAGMA user_version')).single[
-          'user_version'
-        ] as num).toInt(),
+        ((await upgraded.rawQuery('PRAGMA user_version')).single['user_version']
+                as num)
+            .toInt(),
         DatabaseHelper.schemaVersion,
       );
       final triggers = (await upgraded.rawQuery(

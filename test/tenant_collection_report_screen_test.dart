@@ -25,6 +25,9 @@ void main() {
         rows: const [
           TenantCollectionReportRow(
             voucherId: 11,
+            paymentMethod: 'bank_transfer',
+            paymentBankName: 'بنك الاختبار',
+            paymentReference: 'T11',
             voucherDate: '2026-01-10',
             tenantId: 21,
             tenantName: 'مستأجر تجريبي',
@@ -143,7 +146,9 @@ void main() {
 
       expect(loaderCalled, isTrue);
       expect(find.text('مستأجر تجريبي'), findsNWidgets(4));
-      expect(find.text('قبض نقدي'), findsNWidgets(2));
+      expect(find.text('حوالة بنكية — بنك الاختبار — مرجع T11'), findsOneWidget);
+      expect(find.text('قبض غير مصنف'), findsOneWidget);
+      expect(find.text('قبض نقدي'), findsNothing);
       expect(find.text('استرداد نقدي مرتبط'), findsOneWidget);
       expect(find.text('استرداد نقدي للمراجعة'), findsOneWidget);
       expect(find.text('لا يوجد تخصيص مثبت'), findsOneWidget);

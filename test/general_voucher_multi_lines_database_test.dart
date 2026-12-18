@@ -127,6 +127,39 @@ void main() {
       );
       expect(firstLine['cost_center_id'], costCenterId);
 
+      final originalLines = await db.query('journal_lines', orderBy: 'id');
+      Future<void> correct() => helper.correctGeneralVoucherDescription(
+        voucherId: voucherId,
+        newDescription: 'تحصيل بندين',
+        reason: 'توضيح رأس السند',
+      );
+      await db.execute('''
+        CREATE TRIGGER reject_header_audit BEFORE INSERT ON audit_logs
+        WHEN NEW.action = 'GENERAL_VOUCHER_DESCRIPTION_CORRECTED'
+        BEGIN SELECT RAISE(ABORT, 'audit unavailable'); END
+      ''');
+      await expectLater(correct(), throwsA(anything));
+      await db.execute('DROP TRIGGER reject_header_audit');
+      expect(
+        (await db.query('vouchers')).single['description'],
+        voucher['description'],
+      );
+      await correct();
+      expect((await db.query('vouchers')).single['description'], 'تحصيل بندين');
+      expect(
+        (await db.query('journal_entries')).single['description'],
+        'تحصيل بندين',
+      );
+      expect(await db.query('journal_lines', orderBy: 'id'), originalLines);
+      await expectLater(correct(), throwsStateError);
+      expect(
+        await db.query(
+          'audit_logs',
+          where: "action = 'GENERAL_VOUCHER_DESCRIPTION_CORRECTED'",
+        ),
+        hasLength(1),
+      );
+
       final vouchersBeforeFailure = await db.query('vouchers');
       final journalsBeforeFailure = await db.query('journal_entries');
       final journalLinesBeforeFailure = await db.query('journal_lines');

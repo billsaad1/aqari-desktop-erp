@@ -30,10 +30,21 @@ class AuditTrailScreen extends StatefulWidget {
   };
 
   static const _actionLabels = <String, String>{
+    'JOURNAL_ENTRY_CORRECTED': 'تصحيح قيد يدوي',
+    'CASH_COUNT_SETTLED': 'ترحيل فرق الجرد',
     'JOURNAL_ENTRY_POSTED': 'ترحيل قيد يومية',
     'GENERAL_VOUCHER_POSTED': 'ترحيل سند عام',
+    'OWNER_SETTLEMENT_CORRECTED': 'عكس واستبدال تسوية مالك',
     'OWNER_SETTLEMENT_POSTED': 'ترحيل سند سداد مالك',
     'TENANT_RECEIPT_POSTED': 'ترحيل سند قبض مستأجر',
+    'MAINTENANCE_OPENED': 'فتح بلاغ صيانة',
+    'MAINTENANCE_APPROVED': 'اعتماد صيانة',
+    'MAINTENANCE_CLOSED': 'إغلاق بلاغ صيانة',
+    'DOCUMENT_ARCHIVED': 'أرشفة مستند',
+    'TREASURY_EVENT_CREATED': 'تسجيل عملية خزينة',
+    'TREASURY_EVENT_APPROVED': 'اعتماد مطابقة أو جرد',
+    'GENERAL_VOUCHER_CORRECTED': 'عكس واستبدال سند عام',
+    'GENERAL_VOUCHER_DESCRIPTION_CORRECTED': 'تصحيح بيان سند عام',
     'TENANT_RECEIPT_DESCRIPTION_CORRECTED': 'تصحيح بيان سند قبض مستأجر',
     'TENANT_RECEIPT_CORRECTED': 'عكس واستبدال سند قبض مستأجر',
     'TENANT_REFUND_POSTED': 'ترحيل استرداد مستأجر',

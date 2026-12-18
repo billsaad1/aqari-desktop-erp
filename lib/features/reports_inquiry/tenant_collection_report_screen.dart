@@ -381,7 +381,7 @@ class _TenantCollectionReportScreenState
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            'الملخص النقدي',
+            'ملخص التحصيل',
             style: Theme.of(
               context,
             ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.bold),
@@ -392,7 +392,7 @@ class _TenantCollectionReportScreenState
             runSpacing: 12,
             children: [
               _metric(
-                'إجمالي القبوضات النقدية المرحلة',
+                'إجمالي سندات القبض المرحلة',
                 report.grossReceiptsMinor,
                 report.currency,
               ),
@@ -402,8 +402,8 @@ class _TenantCollectionReportScreenState
                 report.currency,
               ),
               _metric(
-                'صافي التحصيل النقدي المؤكد',
-                report.grossReceiptsMinor - report.linkedRefundsMinor,
+                'صافي التحصيل بعد الرد والعكس الموثقين',
+                report.netCollectedMinor,
                 report.currency,
                 color: Colors.green.shade700,
               ),
@@ -421,6 +421,19 @@ class _TenantCollectionReportScreenState
                 'سندات تخصيصها يحتاج مراجعة',
                 report.sourceMismatchVoucherCount,
               ),
+            ],
+          ),
+          const Divider(height: 24),
+          const Text('إجمالي القبض حسب طريقة الدفع (قبل الرد والتصحيح)'),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 24,
+            runSpacing: 12,
+            children: [
+              _metric('نقداً', report.grossCashMinor, report.currency),
+              _metric('حوالة بنكية', report.grossBankTransferMinor, report.currency),
+              _metric('شيك', report.grossCheckMinor, report.currency),
+              _metric('طريقة غير محددة', report.grossUnknownMethodMinor, report.currency),
             ],
           ),
           if (report.rows.any((row) => row.isCorrectionReversal)) ...[
@@ -531,7 +544,7 @@ class _TenantCollectionReportScreenState
                             ? row.isVerifiedRefund
                                   ? 'استرداد نقدي مرتبط'
                                   : 'استرداد نقدي للمراجعة'
-                            : 'قبض نقدي',
+                            : row.receiptLabel,
                         style: TextStyle(
                           color: row.isCorrectionReversal
                               ? row.isVerifiedCorrectionReversal

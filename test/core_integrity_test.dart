@@ -881,8 +881,9 @@ void main() {
             isFalse,
           );
           final generatedRollback = File(actualRollback);
-          if (await generatedRollback.exists())
+          if (await generatedRollback.exists()) {
             await generatedRollback.delete();
+          }
         } finally {
           final source = File(sourcePath);
           if (await source.exists()) await source.delete();

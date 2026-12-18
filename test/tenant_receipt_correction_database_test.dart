@@ -142,6 +142,7 @@ void main() {
     });
     return {
       'db': db,
+      'property_id': propertyId,
       'tenant': tenant,
       'contract_id': contractId,
       'cash_account_id': (cash['id'] as num).toInt(),
@@ -153,6 +154,207 @@ void main() {
       'replacement_installment_id': replacementInstallmentId,
     };
   }
+
+  test('approved bank match prevents tenant receipt reversal', () async {
+    final f = await createReceiptFixture();
+    final db = await helper.database;
+    final account = f['cash_account_id'] as int;
+    const day = '2026-02-10';
+    final line =
+        (await helper.treasuryStatement(
+              day,
+              day,
+              account: account,
+            )).lines.single['id']
+            as int;
+    final event = await helper.recordTreasuryEvent(
+      kind: 'bank',
+      account: account,
+      date: day,
+      reference: 'TENANT-MATCH',
+      amountMinor: 10000,
+    );
+    final reviewer = await db.insert('users', {
+      'username': 'reviewer',
+      'password_hash': 'fixture',
+      'full_name': 'مراجع',
+      'role': 'SuperAdmin',
+    });
+    PermissionRuntime.activate(
+      userId: reviewer,
+      role: 'SuperAdmin',
+      permissionRows: const [],
+    );
+    await helper.approveTreasuryEvent(event, line: line);
+    await expectLater(
+      helper.correctTenantReceiptVoucher(
+        sourceVoucherId: f['source_voucher_id'] as int,
+        replacementInstallmentId: f['replacement_installment_id'] as int,
+        correctedAmount: 75,
+        correctionDate: '2026-05-01',
+        description: 'بديل',
+        reason: 'تصحيح',
+      ),
+      throwsA(
+        isA<StateError>().having(
+          (e) => e.message,
+          'reason',
+          contains('مطابقة بنكية'),
+        ),
+      ),
+    );
+    expect(await db.query('vouchers'), hasLength(1));
+    expect(await db.query('journal_entries'), hasLength(1));
+    expect(await db.query('tenant_receipt_corrections'), isEmpty);
+    final after = await helper.treasuryStatement(day, day, account: account);
+    expect(after.lines.single['matched'], event);
+    expect(after.closing, 10000);
+  });
+
+  test(
+    'split replacement validates totals and each balance, then reverses once',
+    () async {
+      final f = await createReceiptFixture();
+      final db = await helper.database;
+      final first = f['original_installment_id'] as int;
+      final second = f['replacement_installment_id'] as int;
+      Future<int> replace(Map<int, int> parts, double total) =>
+          helper.correctTenantReceiptVoucher(
+            sourceVoucherId: f['source_voucher_id'] as int,
+            replacementAllocationsMinor: parts,
+            correctedAmount: total,
+            correctionDate: '2026-05-01',
+            description: 'توزيع',
+            reason: 'تصحيح التخصيص',
+          );
+      await expectLater(
+        replace({first: 4000, second: 3000}, 75),
+        throwsArgumentError,
+      );
+      await expectLater(
+        replace({first: 4000, second: 10100}, 141),
+        throwsStateError,
+      );
+      expect(await db.query('vouchers'), hasLength(1));
+      final id = await replace({first: 4001, second: 3499}, 75);
+      final lines = await db.query(
+        'collection_allocations',
+        where: 'voucher_id = ?',
+        whereArgs: [id],
+        orderBy: 'installment_id',
+      );
+      expect(lines.map((l) => l['amount_minor']), [4001, 3499]);
+      final treasury = await helper.treasuryStatement(
+        '2026-01-01',
+        '2026-05-01',
+      );
+      expect(treasury.lines, hasLength(3));
+      expect(
+        treasury.lines.map((r) => r['location']),
+        everyElement('عقار تصحيح سند / CR-1'),
+      );
+      expect(treasury.incoming - treasury.outgoing, 7500);
+      final installments = await db.query(
+        'contract_installments',
+        orderBy: 'id',
+      );
+      expect(installments.map((r) => r['paid_amount']), [40.01, 34.99]);
+      final report = await helper.getTenantCollectionReport(
+        startDate: '2026-01-01',
+        endDate: '2026-05-01',
+      );
+      expect(report.netCollectedMinor, 7500);
+      expect(report.linkedReceiptCorrectionsMinor, 10000);
+      await expectLater(
+        replace({first: 4001, second: 3499}, 75),
+        throwsStateError,
+      );
+      expect(await db.query('vouchers'), hasLength(3));
+    },
+  );
+
+  test(
+    'unit aging uses posted entries through cutoff and keeps vacant units',
+    () async {
+      final fixture = await createReceiptFixture();
+      final property = fixture['property_id'] as int;
+      final db = await helper.database;
+      await db.insert('units', {
+        'property_id': property,
+        'unit_number': 'CR-2',
+        'status': 'شاغرة',
+      });
+      await expectLater(
+        helper.getPropertyUnitFinancialRows(
+          property,
+          throughDate: '2026-02-30',
+        ),
+        throwsArgumentError,
+      );
+      final january = await helper.getPropertyUnitFinancialRows(
+        property,
+        throughDate: '2026-01-31',
+      );
+      expect(january, hasLength(2));
+      expect(january.last['contract_id'], isNull);
+      expect(january.last['balance_minor'], 0);
+      expect(january.first['paid_minor'], 0);
+      expect(january.first['overdue_minor'], 10000);
+      expect(january.first['future_minor'], 10000);
+      final due = await helper.getPropertyUnitFinancialRows(
+        property,
+        throughDate: '2026-02-01',
+      );
+      expect(due.first['today_minor'], 10000);
+      expect(due.first['overdue_minor'], 10000);
+      final paid = await helper.getPropertyUnitFinancialRows(
+        property,
+        throughDate: '2026-02-10',
+      );
+      expect(paid.first['unknown_minor'], 10000);
+      expect(paid.first['cash_minor'], 0);
+      expect(paid.first['balance_minor'], 10000);
+    },
+  );
+
+  test(
+    'preserves independent line descriptions and checks both document dates',
+    () async {
+      final fixture = await createReceiptFixture();
+      final db = await helper.database;
+      final id = fixture['source_voucher_id'] as int;
+      await db.update('journal_lines', {
+        'description': 'بيان البنك',
+      }, where: 'debit > 0');
+      Future<void> correct(String text) =>
+          helper.correctTenantReceiptVoucherDescription(
+            voucherId: id,
+            newDescription: text,
+            reason: 'تدقيق البيان',
+          );
+      await correct('عنوان جديد');
+      expect(
+        (await db.query(
+          'journal_lines',
+          where: 'debit > 0',
+        )).single['description'],
+        'بيان البنك',
+      );
+      final period = await helper.createAccountingPeriod(
+        startDate: '2026-01-01',
+        endDate: '2026-01-31',
+      );
+      await db.update(
+        'vouchers',
+        {'voucher_date': '2026-01-12'},
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+      await helper.lockAccountingPeriod(period.id, reason: 'إقفال الشهر');
+      await expectLater(correct('تغيير مرفوض'), throwsStateError);
+      expect((await db.query('vouchers')).single['description'], 'عنوان جديد');
+    },
+  );
 
   test(
     'corrects description with an audit trail and atomically replaces a receipt without a cash refund',
@@ -246,6 +448,51 @@ void main() {
         whereArgs: [sourceId],
         limit: 1,
       )).single;
+      final property = fixture['property_id'] as int;
+      final before = await helper.getPropertyUnitFinancialRows(
+        property,
+        throughDate: '2026-04-30',
+      );
+      final after = await helper.getPropertyUnitFinancialRows(
+        property,
+        throughDate: '2026-05-01',
+      );
+      final period = (await helper.getPropertyUnitFinancialRows(
+        property,
+        fromDate: '2026-05-01',
+        throughDate: '2026-05-31',
+      )).single;
+      final history = await helper.unitInstallmentHistory(
+        propertyId: property,
+        contractId: fixture['contract_id'] as int,
+        throughDate: '2026-05-01',
+      );
+      expect(history.map((row) => row['amount_minor']), [10000, -10000, 7500]);
+      expect(
+        await helper.unitInstallmentHistory(
+          propertyId: property + 1,
+          contractId: fixture['contract_id'] as int,
+          throughDate: '2026-05-01',
+        ),
+        isEmpty,
+      );
+      expect(period['opening_minor'], 10000);
+      expect(period['period_due_minor'], 0);
+      expect(period['period_paid_minor'], -2500);
+      expect(period['period_unknown_minor'], -2500);
+      expect(period['due_balance_minor'], 12500);
+      await expectLater(
+        helper.getPropertyUnitFinancialRows(
+          property,
+          fromDate: '2026-05-02',
+          throughDate: '2026-05-01',
+        ),
+        throwsArgumentError,
+      );
+      expect(before.single['paid_minor'], 10000);
+      expect(after.single['paid_minor'], 7500);
+      expect(after.single['overdue_minor'], 12500);
+      expect(after.single['balance_minor'], 12500);
       final reversalId = (correction['reversal_voucher_id'] as num).toInt();
       expect(
         (correction['replacement_receipt_voucher_id'] as num).toInt(),
@@ -320,6 +567,7 @@ void main() {
       final reversalRow = report.rows.singleWhere(
         (row) => row.voucherId == reversalId,
       );
+      expect(report.netCollectedMinor, 7500);
       expect(reversalRow.isCorrectionReversal, isTrue);
       expect(reversalRow.isRefund, isFalse);
       expect(reversalRow.isVerifiedCorrectionReversal, isTrue);
@@ -421,6 +669,13 @@ void main() {
       expect(auditReport.linkedReceiptCorrectionsMinor, 0);
       expect(auditReport.unverifiedCorrectionReversalsMinor, 10000);
       expect(auditReport.netCollectedMinor, 17500);
+      await expectLater(
+        helper.getPropertyUnitFinancialRows(
+          property,
+          throughDate: '2026-05-01',
+        ),
+        throwsStateError,
+      );
 
       final auditAging = await helper.getTenantAgingReport(
         asOfDate: '2026-05-01',

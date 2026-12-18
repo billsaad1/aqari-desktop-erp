@@ -683,7 +683,7 @@ class _TenantPaymentScreenState extends State<TenantPaymentScreen> {
                       ),
                       const SizedBox(height: 24),
                       DropdownButtonFormField<int>(
-                        value: _selectedTenantId,
+                        initialValue: _selectedTenantId,
                         items: leasingProvider.tenants
                             .map(
                               (tenant) => DropdownMenuItem<int>(
@@ -720,7 +720,7 @@ class _TenantPaymentScreenState extends State<TenantPaymentScreen> {
                         ..._legacyPayments.map(_legacyPaymentCard),
                       ] else ...[
                         DropdownButtonFormField<int>(
-                          value: _selectedCollectionAllocationId,
+                          initialValue: _selectedCollectionAllocationId,
                           items: _refundSources.map((source) {
                             final id =
                                 (source['collection_allocation_id'] as num)
@@ -798,7 +798,7 @@ class _TenantPaymentScreenState extends State<TenantPaymentScreen> {
                             _creditNotes.isNotEmpty) ...[
                           const SizedBox(height: 12),
                           DropdownButtonFormField<int?>(
-                            value: _selectedCreditNoteId,
+                            initialValue: _selectedCreditNoteId,
                             items: [
                               const DropdownMenuItem<int?>(
                                 value: null,
@@ -830,7 +830,7 @@ class _TenantPaymentScreenState extends State<TenantPaymentScreen> {
                       ],
                       const SizedBox(height: 16),
                       DropdownButtonFormField<int>(
-                        value: _selectedCashAccountId,
+                        initialValue: _selectedCashAccountId,
                         items: cashAccounts
                             .map(
                               (account) => DropdownMenuItem<int>(
