@@ -413,4 +413,179 @@ void main() {
       containsAll(['payment_method', 'payment_reference', 'payment_bank_name']),
     );
   });
+  test(
+    'mixed receipts through correction, refund, lock and restore reconcile across ledgers',
+    () async {
+      final fixture = await createReceiptFixture();
+      final db = await helper.database;
+      final contract = (await db.query('contracts')).single['id'];
+      final property = (await db.query('properties')).single['id'] as int;
+      await db.insert('units', {
+        'property_id': property,
+        'unit_number': 'PM-2',
+      });
+      final third = await db.insert('contract_installments', {
+        'contract_id': contract,
+        'amount': 100.0,
+        'paid_amount': 0.0,
+        'due_date': '2026-03-01',
+        'status': 'Unpaid',
+      });
+      final cash = fixture['cash_account_id'] as int;
+      final bank = fixture['bank_account_id'] as int;
+      final bankId = await db.insert('banks', {
+        'name': 'البنك',
+        'account_id': bank,
+      });
+      final clearing = await db.insert('accounts', {
+        'code': '1198',
+        'name': 'شيكات برسم التحصيل',
+        'parent_id': await accountId(db, '11'),
+        'account_type': 'Asset',
+        'balance': 0.0,
+      });
+      final original = await postReceipt(
+        fixture,
+        account: cash,
+        method: 'cash',
+      );
+      await postReceipt(
+        {
+          ...fixture,
+          'installment_id': fixture['correction_target_installment_id'],
+        },
+        account: bank,
+        method: 'bank_transfer',
+        bankId: bankId,
+        reference: 'B-1',
+      );
+      await postReceipt(
+        {...fixture, 'installment_id': third},
+        account: clearing,
+        method: 'check',
+        reference: 'C-1',
+        bankName: 'بنك الشيك',
+      );
+      await helper.correctTenantReceiptVoucherDescription(
+        voucherId: original,
+        newDescription: 'إيجار يناير',
+        reason: 'تصحيح البيان',
+      );
+      final replacement = await helper.correctTenantReceiptVoucher(
+        sourceVoucherId: original,
+        replacementInstallmentId: fixture['installment_id'] as int,
+        correctedAmount: 80.0,
+        correctionDate: '2026-11-24',
+        description: 'بديل',
+        reason: 'تصحيح القيمة',
+      );
+      final allocation =
+          (await db.query(
+                'collection_allocations',
+                where: 'voucher_id=?',
+                whereArgs: [replacement],
+              )).single['id']
+              as int;
+      await helper.insertTenantRefundVoucher(
+        tenantId: fixture['tenant_id'] as int,
+        amount: 5.25,
+        voucherDate: '2026-11-25',
+        cashAccountId: cash,
+        collectionAllocationId: allocation,
+        description: 'رد جزئي',
+      );
+      final expense = (await db.rawQuery(
+        "SELECT id FROM accounts a WHERE account_type='Expense' AND parent_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM accounts c WHERE c.parent_id=a.id) LIMIT 1",
+      )).single['id'];
+      Future<int> postExpense(double value, {int? source}) =>
+          helper.insertGeneralVoucherWithLines(
+            {
+              'voucher_type': 'صرف عام',
+              'voucher_date': source == null ? '2026-11-26' : '2026-11-27',
+              'description': 'مصروف المكتب',
+              'party_name': 'مورد',
+              'amount': value,
+            },
+            cash,
+            [
+              {
+                'account_id': expense,
+                'amount': value,
+                'description': 'قرطاسية',
+              },
+            ],
+            'صرف عام',
+            correctSource: source,
+            correctionReason: 'تصحيح قيمة المصروف',
+          );
+      final expenseId = await postExpense(20.0);
+      await postExpense(15.50, source: expenseId);
+      const start = '2026-11-01', end = '2026-11-30';
+      Future<void> verify() async {
+        final statement = await helper.treasuryStatement(start, end);
+        expect(statement.closing, 25925);
+        expect(
+          (await helper.treasuryStatement(start, end, account: cash)).closing,
+          5925,
+        );
+        final report = await helper.getTenantCollectionReport(
+          startDate: start,
+          endDate: end,
+        );
+        expect(report.netCollectedMinor, 27475);
+        expect(
+          (await helper.getAccountBalanceReconciliationReport()).reviewCount,
+          0,
+        );
+        final trial = await helper.getTrialBalance(
+          startDate: start,
+          endDate: end,
+        );
+        expect(trial.periodIsBalanced && trial.closingIsBalanced, isTrue);
+        expect(
+          (await helper.unitInstallmentHistory(
+            propertyId: property,
+            contractId: contract as int,
+            throughDate: end,
+          )),
+          isNotEmpty,
+        );
+      }
+
+      await verify();
+      final period = await helper.createAccountingPeriod(
+        startDate: start,
+        endDate: end,
+      );
+      await helper.lockAccountingPeriod(period.id);
+      Future<void> reject() async {
+        await expectLater(
+          helper.correctTenantReceiptVoucherDescription(
+            voucherId: replacement,
+            newDescription: 'تغيير متأخر',
+            reason: 'بعد الإقفال',
+          ),
+          throwsA(anything),
+        );
+        await verify();
+      }
+
+      await reject();
+      final folder = await Directory.systemTemp.createTemp('aqari_flow_');
+      try {
+        final file = '${folder.path}/closed.db';
+        await helper.backupToFile(file);
+        await helper.restoreFromFile(file);
+        PermissionRuntime.activate(
+          userId: 1,
+          role: 'SuperAdmin',
+          permissionRows: const [],
+        );
+        expect((await helper.getAccountingPeriods()).single.status, 'locked');
+        await reject();
+      } finally {
+        await folder.delete(recursive: true);
+      }
+    },
+  );
 }
