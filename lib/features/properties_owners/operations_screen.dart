@@ -36,6 +36,7 @@ class _OperationsState extends State<_Operations> {
   final record = TextEditingController();
   List<Map<String, Object?>> rows = [];
   String query = '';
+  bool more = false;
   bool busy = false;
   String? error;
   bool get current =>
@@ -71,7 +72,26 @@ class _OperationsState extends State<_Operations> {
     }
   }
 
+  Future<void> searchArchive({bool append = false}) async {
+    final data = await db.searchDocuments(
+      target,
+      query,
+      beforeId: append ? rows.last['id'] as int : null,
+    );
+    if (current) {
+      setState(() {
+        more = data.length > 100;
+        rows = [if (append) ...rows, ...data.take(100)];
+      });
+    }
+  }
+
   Future<void> refresh() async {
+    if (widget.archive && record.text.trim().isEmpty) {
+      await searchArchive();
+      return;
+    }
+    more = false;
     if (widget.archive && id < 1) throw ArgumentError('أدخل رقم السجل');
     final data = widget.archive
         ? await db.documents(target, id)
@@ -251,7 +271,11 @@ class _OperationsState extends State<_Operations> {
   }
 
   Future<void> preview(Map<String, Object?> row) async {
-    var bytes = await db.documentContent(target, id, row['id'] as int);
+    var bytes = await db.documentContent(
+      target,
+      row['record_id'] as int,
+      row['id'] as int,
+    );
     if (!current) return;
     if (row['format'] != 'pdf') {
       final image = pw.MemoryImage(bytes);
@@ -283,13 +307,16 @@ class _OperationsState extends State<_Operations> {
       minor == null ? '—' : ((minor as int) / 100).toStringAsFixed(2);
   @override
   Widget build(BuildContext context) {
-    final visible = rows
-        .where(
-          (r) => r.values.any(
-            (v) => v != null && v.toString().toLowerCase().contains(query),
-          ),
-        )
-        .toList();
+    final visible = widget.archive && record.text.trim().isEmpty
+        ? rows
+        : rows
+              .where(
+                (r) => r.values.any(
+                  (v) =>
+                      v != null && v.toString().toLowerCase().contains(query),
+                ),
+              )
+              .toList();
     int total(String key) =>
         visible.fold(0, (sum, r) => sum + ((r[key] as int?) ?? 0));
     return Padding(
@@ -323,14 +350,16 @@ class _OperationsState extends State<_Operations> {
                   child: TextField(
                     controller: record,
                     enabled: !busy,
-                    decoration: const InputDecoration(labelText: 'رقم السجل'),
+                    decoration: const InputDecoration(
+                      labelText: 'رقم السجل (اختياري)',
+                    ),
                     onChanged: (_) => setState(() => rows = []),
                     onSubmitted: (_) => run(refresh),
                   ),
                 ),
                 if (can(target.module, AppPermissionAction.add))
                   FilledButton.icon(
-                    onPressed: busy ? null : () => run(upload),
+                    onPressed: busy || id < 1 ? null : () => run(upload),
                     icon: const Icon(Icons.attach_file),
                     label: const Text('إضافة مرفق'),
                   ),
@@ -347,16 +376,32 @@ class _OperationsState extends State<_Operations> {
               SizedBox(
                 width: 235,
                 child: TextField(
-                  decoration: const InputDecoration(
-                    prefixIcon: Icon(Icons.search),
-                    hintText: 'بحث في النتائج',
+                  enabled: !busy,
+                  onSubmitted: (_) => run(refresh),
+                  decoration: InputDecoration(
+                    prefixIcon: const Icon(Icons.search),
+                    hintText: widget.archive
+                        ? 'عنوان أو تصنيف أو مستخدم'
+                        : 'بحث في النتائج',
                   ),
-                  onChanged: (v) =>
-                      setState(() => query = v.trim().toLowerCase()),
+                  onChanged: (v) => setState(() {
+                    query = v.trim().toLowerCase();
+                    if (widget.archive && record.text.trim().isEmpty) {
+                      rows = [];
+                      more = false;
+                    }
+                  }),
                 ),
               ),
             ],
           ),
+          if (widget.archive && more && rows.isNotEmpty)
+            TextButton(
+              onPressed: busy
+                  ? null
+                  : () => run(() => searchArchive(append: true)),
+              child: const Text('عرض المزيد'),
+            ),
           if (busy) const LinearProgressIndicator(),
           if (error != null)
             Text(
@@ -379,7 +424,7 @@ class _OperationsState extends State<_Operations> {
                     leading: const Icon(Icons.description_outlined),
                     title: Text("${r['title']} • ${r['category']}"),
                     subtitle: Text(
-                      "${r['full_name']} • ${r['created_at']} UTC • ${r['format']}",
+                      "${target.label} #${r['record_id']} • ${r['full_name']} • ${r['created_at']} UTC • ${r['format']}",
                     ),
                     onTap: busy ? null : () => run(() => preview(r)),
                   );

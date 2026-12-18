@@ -105,6 +105,90 @@ void main() {
         helper.advanceMaintenance(job, actualMinor: 13000),
         throwsStateError,
       );
+      final center = await db.insert('cost_centers', {
+        'code': 'ops1',
+        'name': 'صيانة المبنى',
+      });
+      await db.update(
+        'properties',
+        {'cost_center_id': center},
+        where: 'id=?',
+        whereArgs: [prop],
+      );
+      final office = await helper.openMaintenance(
+        property: prop,
+        unit: unit,
+        problem: 'طلاء',
+        priority: 'عادية',
+        responsible: 'المكتب',
+        contractor: 'فني',
+        parts: 'دهان',
+        estimateMinor: 7000,
+      );
+      PermissionRuntime.activate(
+        userId: 1,
+        role: 'SuperAdmin',
+        permissionRows: const [],
+      );
+      await helper.advanceMaintenance(office);
+      final cash =
+          (await db.rawQuery(
+                "SELECT id FROM accounts WHERE code='1101'",
+              )).single['id']
+              as int;
+      final expense = (await db.rawQuery(
+        "SELECT id FROM accounts a WHERE account_type='Expense' AND NOT EXISTS(SELECT 1 FROM accounts c WHERE c.parent_id=a.id) LIMIT 1",
+      )).single['id'];
+      Future<int> voucher(int? cost, {int? source}) =>
+          helper.insertGeneralVoucherWithLines(
+            {
+              'voucher_type': 'صرف عام',
+              'voucher_date': '2026-04-01',
+              'description': 'صيانة',
+              'party_name': 'فني',
+              'amount': 70.0,
+            },
+            cash,
+            [
+              {
+                'account_id': expense,
+                'cost_center_id': cost,
+                'amount': 70.0,
+                'description': 'طلاء',
+              },
+            ],
+            'صرف عام',
+            correctSource: source,
+            correctionReason: 'اختبار الربط',
+          );
+      await expectLater(
+        helper.advanceMaintenance(office, actualMinor: 7000),
+        throwsStateError,
+      );
+      final unrelated = await voucher(null);
+      await expectLater(
+        helper.advanceMaintenance(
+          office,
+          actualMinor: 7000,
+          expenseVoucher: unrelated,
+        ),
+        throwsStateError,
+      );
+      final payment = await voucher(center);
+      await expectLater(
+        helper.advanceMaintenance(
+          office,
+          actualMinor: 7001,
+          expenseVoucher: payment,
+        ),
+        throwsStateError,
+      );
+      await helper.advanceMaintenance(
+        office,
+        actualMinor: 7000,
+        expenseVoucher: payment,
+      );
+      await expectLater(voucher(center, source: payment), throwsStateError);
       final backup = '${testDirectory.path}/ops.db';
       await helper.backupToFile(backup);
       await helper.restoreFromFile(backup);
@@ -113,11 +197,33 @@ void main() {
         role: 'SuperAdmin',
         permissionRows: const [],
       );
-      expect((await helper.maintenanceJobs()).single['actual_minor'], 12500);
+      expect(
+        (await helper.maintenanceJobs()).singleWhere(
+          (r) => r['id'] == job,
+        )['actual_minor'],
+        12500,
+      );
       expect(await helper.documentContent(target, job, doc), bytes);
+      expect(
+        (await helper.searchDocuments(target, 'تقرير')).single['record_id'],
+        job,
+      );
+      expect(
+        await helper.searchDocuments(target, 'صيانة', beforeId: doc),
+        isEmpty,
+      );
+      expect(await helper.searchDocuments(target, '%'), isEmpty);
+      expect(
+        await helper.searchDocuments(DocumentTarget.property, 'تقرير'),
+        isEmpty,
+      );
       expect((await helper.documents(target, job)).single['category'], 'صيانة');
       PermissionRuntime.clear();
       await expectLater(helper.documents(target, job), throwsA(anything));
+      await expectLater(
+        helper.searchDocuments(target, 'تقرير'),
+        throwsA(anything),
+      );
     },
   );
 }

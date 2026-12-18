@@ -280,6 +280,27 @@ extension PropertyOperations on DatabaseHelper {
     });
   }
 
+  Future<List<Map<String, Object?>>> searchDocuments(
+    DocumentTarget target,
+    String term, {
+    int? beforeId,
+  }) {
+    final needle = term.trim().toLowerCase();
+    if (needle.isEmpty) throw ArgumentError('حدد عبارة البحث أو رقم السجل');
+    return _sessionTx(
+      target.module,
+      AppPermissionAction.view,
+      (tx, actor) => tx.rawQuery(
+        '''SELECT d.id,d.${target.column} record_id,d.title,d.format,d.category,d.created_at,u.full_name,length(d.content) size
+      FROM archived_documents d JOIN users u ON u.id=d.created_by
+      WHERE d.${target.column} IS NOT NULL AND (? IS NULL OR d.id<?)
+      AND instr(lower(d.title||' '||d.category||' '||u.full_name||' '||d.created_at||' '||d.format),?)>0
+      ORDER BY d.id DESC LIMIT 101''',
+        [beforeId, beforeId, needle],
+      ),
+    );
+  }
+
   Future<List<Map<String, Object?>>> documents(
     DocumentTarget target,
     int id,
@@ -287,7 +308,7 @@ extension PropertyOperations on DatabaseHelper {
     target.module,
     AppPermissionAction.view,
     (tx, actor) => tx.rawQuery(
-      '''SELECT d.id,d.title,d.format,d.category,d.created_at,u.full_name,length(d.content) size
+      '''SELECT d.id,d.${target.column} record_id,d.title,d.format,d.category,d.created_at,u.full_name,length(d.content) size
     FROM archived_documents d JOIN users u ON u.id=d.created_by WHERE d.${target.column}=? ORDER BY d.id DESC''',
       [id],
     ),
